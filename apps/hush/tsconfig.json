@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "echokit": ["../../packages/echokit/src/index.ts"],
+      "echokit-react": ["../../packages/echokit-react/src/index.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}

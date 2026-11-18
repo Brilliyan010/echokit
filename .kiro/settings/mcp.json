@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "disabled": false,
+      "autoApprove": []
+    },
+    "echokit-mcp": {
+      "command": "node",
+      "args": ["tools/echokit-mcp/server.mjs"],
+      "disabled": false,
+      "autoApprove": ["list_events", "validate_event_config", "generate_fixture"]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-ssr/
+*.local
+.DS_Store
+# NOTE: .kiro MUST NOT be ignored — Kiroween rules require /.kiro at repo root.

@@ -1,0 +1,11 @@
+{
+  "name": "on-spec-change",
+  "description": "When a spec's requirements.md changes, flag the tasks.md items that reference removed or changed requirements — a lightweight drift guard in the spirit of Faxi's Spec Validator MCP.",
+  "version": 1,
+  "enabled": true,
+  "trigger": {
+    "type": "fileChanged",
+    "paths": [".kiro/specs/*/requirements.md"]
+  },
+  "prompt": "A spec's requirements.md changed. 1) Diff the requirements against the previous version and list which requirement numbers were added, removed, or reworded. 2) Open the same spec's tasks.md and design.md and flag every item that references a removed/changed requirement — mark it with a '[drift?]' note and propose the corrected wording. 3) If a removed requirement had passing tests, list those test files so they can be reviewed, not silently left behind. Never auto-delete a task; flagging is the job."
+}

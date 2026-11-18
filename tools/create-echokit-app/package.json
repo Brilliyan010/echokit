@@ -1,0 +1,13 @@
+{
+  "name": "create-echokit-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scaffold a new sound-driven app from the EchoKit template",
+  "type": "module",
+  "bin": {
+    "create-echokit-app": "./cli.mjs"
+  },
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

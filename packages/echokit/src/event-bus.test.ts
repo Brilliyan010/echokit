@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { EchoEventBus } from './event-bus';
+import type { SoundEvent } from './types';
+
+const ev = (type: SoundEvent['type'], ts: number): SoundEvent => ({
+  type,
+  confidence: 1,
+  timestamp: ts,
+  level: 0.5,
+});
+
+describe('EchoEventBus', () => {
+  it('delivers each event exactly once, in order, to every subscriber', () => {
+    const bus = new EchoEventBus();
+    const a: SoundEvent[] = [];
+    const b: SoundEvent[] = [];
+    bus.subscribe((e) => a.push(e));
+    bus.subscribe((e) => b.push(e));
+    const sent = [ev('clap', 1), ev('shout', 2), ev('whisper', 3)];
+    sent.forEach((e) => bus.emit(e));
+    expect(a).toEqual(sent);
+    expect(b).toEqual(sent);
+  });
+
+  it('unsubscribe stops delivery', () => {
+    const bus = new EchoEventBus();
+    const got: SoundEvent[] = [];
+    const off = bus.subscribe((e) => got.push(e));
+    bus.emit(ev('clap', 1));
+    off();
+    bus.emit(ev('clap', 2));
+    expect(got).toHaveLength(1);
+  });
+
+  it('a throwing subscriber does not break delivery to others', () => {
+    const bus = new EchoEventBus();
+    bus.subscribe(() => {
+      throw new Error('boom');
+    });
+    const got: SoundEvent[] = [];
+    bus.subscribe((e) => got.push(e));
+    bus.emit(ev('clap', 1));
+    expect(got).toHaveLength(1);
+  });
+});

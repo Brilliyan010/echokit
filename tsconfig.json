@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "echokit": [
+        "./packages/echokit/src/index.ts"
+      ],
+      "echokit-react": [
+        "./packages/echokit-react/src/index.ts"
+      ]
+    },
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "packages/*/src",
+    "apps/*/src",
+    "tools/echokit-mcp"
+  ]
+}

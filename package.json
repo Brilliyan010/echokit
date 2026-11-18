@@ -1,0 +1,20 @@
+{
+  "name": "echokit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EchoKit — skeleton template for sound-driven web apps (Kiroween 2026, Skeleton Crew)",
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "build": "pnpm --filter \"./apps/*\" build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "validate-kiro": "node tools/validate-kiro.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.0",
+    "fast-check": "^4.1.0"
+  },
+  "packageManager": "pnpm@10.34.9"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "on-app-scaffold",
+  "description": "When a new folder appears under apps/, wire it automatically: package.json, Vite config, event-bus import, Demo Mode buttons, and the README checklist — proof the template actually accelerates builders.",
+  "version": 1,
+  "enabled": true,
+  "trigger": {
+    "type": "directoryCreated",
+    "paths": ["apps/"]
+  },
+  "prompt": "A new app folder was created under apps/. 1) Scaffold it with `node tools/create-echokit-app/cli.mjs <name> apps/<name>` if it is empty. 2) Verify its package.json depends on echokit + echokit-react (workspace:*), its vite.config.ts uses base './', and its App.tsx imports useEchoKit/useSoundEvent. 3) Add Demo Mode buttons and the keyboard fallback (C/S/W) following apps/scream-house/src/App.tsx. 4) Add the app to the root README's app list and to .github/workflows/pages.yml. 5) Run pnpm --filter <name> build and report the result."
+}

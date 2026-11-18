@@ -1,0 +1,11 @@
+{
+  "name": "echokit-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EchoKit MCP server: validate event configs, generate audio fixtures, list events",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "on-detector-threshold-change",
+  "description": "When detector code changes, re-run the property-based test suite and regenerate the calibration table in docs/CALIBRATION.md from the new thresholds, so docs and code never drift apart silently.",
+  "version": 1,
+  "enabled": true,
+  "trigger": {
+    "type": "fileChanged",
+    "paths": ["packages/echokit/src/detector.ts", "packages/echokit/src/calibration.ts", "packages/echokit/src/features.ts"]
+  },
+  "commands": [
+    "pnpm --filter echokit exec vitest run src/pbt.test.ts",
+    "node tools/echokit-mcp/server.mjs"
+  ],
+  "prompt": "Detector or calibration code changed. 1) Run the full PBT suite (packages/echokit/src/pbt.test.ts) and report any failing property with its shrunk counterexample. 2) Regenerate the threshold table in docs/CALIBRATION.md from deriveThresholds() in packages/echokit/src/calibration.ts for noise floors 0.005, 0.01, and 0.05. 3) If a property fails, do NOT update the docs — report the failure and propose a threshold fix first."
+}

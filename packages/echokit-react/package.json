@@ -1,0 +1,27 @@
+{
+  "name": "echokit-react",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EchoKit React bindings: hooks + components (CalibrationWizard, NoiseMeter)",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "echokit": "workspace:*",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.0.0",
+    "@types/react": "^18.3.0",
+    "jsdom": "^25.0.0"
+  },
+  "peerDependencies": {
+    "react": "^18.3.1"
+  }
+}

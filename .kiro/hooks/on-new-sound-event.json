@@ -1,0 +1,11 @@
+{
+  "name": "on-new-sound-event",
+  "description": "When a new event type is added to the event schema, scaffold everything that event needs: detector stub, React hook usage, Demo Mode fixture, and a PBT case — adding an event by hand means remembering 4 places.",
+  "version": 1,
+  "enabled": true,
+  "trigger": {
+    "type": "fileChanged",
+    "paths": ["packages/echokit/src/types.ts"]
+  },
+  "prompt": "A new sound event type was added to SoundEventType in packages/echokit/src/types.ts. 1) Add a detector branch in packages/echokit/src/detector.ts following the existing clap/shout/whisper/silence/hum patterns (sustain + debounce, thresholds from Calibration). 2) Add a fixture generator in packages/echokit/src/fixtures.ts and register it in makeFixture() and in tools/echokit-mcp/server.mjs generate_fixture. 3) Add a unit test in detector.test.ts and a PBT property in pbt.test.ts covering the new event. 4) Update docs/CALIBRATION.md if the event needs a new threshold. Do not finish until pnpm test passes."
+}

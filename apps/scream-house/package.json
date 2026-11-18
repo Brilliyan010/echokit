@@ -1,0 +1,26 @@
+{
+  "name": "scream-house",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scream House — a haunted-house game played with your voice (EchoKit demo)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "echokit": "workspace:*",
+    "echokit-react": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0"
+  }
+}
