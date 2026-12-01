@@ -127,3 +127,33 @@ work done through another harness doesn't count.
 - Sources: https://kiroween.devpost.com/rules and
   https://kiroween.devpost.com/details/credit-info (both re-checked
   1 Dec 2026 ~19:00 WIB).
+
+## 6. (Agent note) Repo + Pages maintenance
+
+- Public repo: https://github.com/Brilliyan010/echokit (`main`
+  branch, MIT license, `/.kiro` at root, two app folders).
+  Live site: https://brilliyan010.github.io/echokit/
+  (Scream House + Hush underneath).
+- **CI + Pages workflows are NOT in the repo yet.** The `gh` token
+  used to publish lacks the `workflow` scope, so GitHub refused the
+  push of `.github/workflows/`. The two files are backed up at
+  `~/workspace/kiroween-2026-workflows/` (local only). To add them:
+  (a) GitHub web UI — repo → Add file → Upload files → upload
+  `ci.yml` + `pages.yml` from that backup folder; or (b) run
+  `gh auth refresh -s workflow` (needs your GitHub approval in the
+  browser) and then re-push them. Until then, no automatic CI runs
+  on push.
+- **Pages is branch-based, not Actions-based.** After the Kiro pass
+  changes the code, the live site must be rebuilt + repushed by hand:
+  ```bash
+  cd ~/workspace/kiroween-2026 && pnpm build
+  rm -rf /tmp/echokit-site && mkdir -p /tmp/echokit-site/scream-house /tmp/echokit-site/hush
+  cp -r apps/scream-house/dist/* /tmp/echokit-site/scream-house/
+  cp -r apps/hush/dist/* /tmp/echokit-site/hush/
+  # (recreate /tmp/echokit-site/index.html landing page — same content as in the backup workflow's "Assemble site" step)
+  cd /tmp/echokit-site && git init -q -b gh-pages && git add -A && git commit -qm "Pages: rebuild"
+  git remote add origin https://github.com/Brilliyan010/echokit.git
+  git push -f origin gh-pages
+  ```
+  (If the workflows from the backup are added first, this manual
+  step goes away — pushes to `main` deploy automatically.)
