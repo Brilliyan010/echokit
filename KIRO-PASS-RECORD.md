@@ -16,13 +16,13 @@ record, not from memory.
   approved by the entrant on his phone 1 Dec 19:51 WIB
   (`kiro-cli whoami` → "Logged in with Builder ID, Email:
   baruakun09714@gmail.com"). Never logged out.
-- **Final state:** `main` HEAD `711fec3`, pushed to origin; `gh-pages`
-  `4038a1c`, pushed; live site verified HTTP 200 for the landing page and
+- **Final state:** `main` HEAD `fc7cf43`, pushed to origin; `gh-pages`
+  `a4ff049`, pushed; live site verified HTTP 200 for the landing page and
   all three apps (snow-archery serving the hand-fixed bundle
-  `index-BCTJUUHA.js`). The Kiro pass itself ended at `6dc0a33` /
-  `99e4a8e` (§10); `711fec3` / `4038a1c` are the post-pass HAND-FIX in
-  §11 — done by Lina's team, NOT by Kiro (Kiro blocked on the Free-plan
-  monthly request limit).
+  `index-P8efznpG.js`). The Kiro pass itself ended at `6dc0a33` /
+  `99e4a8e` (§10); `711fec3` / `4038a1c` (§11) and `fc7cf43` / `a4ff049`
+  (§12) are post-pass HAND-FIXES — done by Lina's team, NOT by Kiro
+  (Kiro blocked on the Free-plan monthly request limit).
 
 ## How Kiro was driven (method)
 
@@ -612,3 +612,84 @@ readability); headless verification cannot replace a real-device check.
 Any further Kiro work is still blocked until the monthly request limit
 resets or the 4,000 Kiroween credits are redeemed (unverified whether
 that restores requests).
+
+## §12 — Post-pass hand-fix 2: no stuck arrow, black arrow, slow-mo close-up (2 Dec 2026, Lina's team — NOT Kiro)
+
+**Request (Brilliyan, 2 Dec 00:41 + 00:42 WIB, his words):** (1) "Anak
+panahnya jika sudah di tembakkan ke target hilangkan bekasnya" — after an
+arrow is shot at the target, remove its trace. (2) Make the arrow BLACK so
+it is visible. (3) Add a close-up slow motion when the arrow is about to
+hit the target. All three were folded into ONE deploy. Kiro did none of
+this — Kiro is still blocked on the Free-plan monthly request limit (see
+§10/§11); this is a hand-fix by Lina's team, recorded honestly here.
+
+**What changed (commit `fc7cf43`, main):**
+- `scene3d.ts` — `drawStuckArrows` deleted entirely, with the
+  `stuckArrowLength` helper and the `shots` field of `DrawParams`;
+  `App.tsx` no longer passes past shots to the renderer. A hit now leaves
+  no trace on the target: no shaft, no head dot. The in-flight arrow,
+  score popups, particle bursts and combo display are untouched.
+- `scene3d.ts` — the arrow is now BLACK (`#111111` shaft + head +
+  fletching, the two short vanes added at the tail) with a thin light
+  outline (`rgba(255,255,255,0.9)`) so it reads on the dark sky and the
+  pale snow alike. The nocked arrow on the bow is black too (same
+  outline). The light-blue trail is unchanged.
+- `scene3d.ts` — close-up slow motion, rendering only: `flightEase(p)`
+  warps the flight clock (first 65% of the flight at ~1.38× covering 90%
+  of the distance, last 35% at ~0.29× — the arrow visibly crawls into the
+  target); `flightZoomFactor(p)` eases the camera from 1× to 1.5× over
+  the same final approach, applied as a canvas transform around the
+  target point (world only — reticle, bow and HUD stay unzoomed). After
+  impact the close-up holds while the hit feedback is fresh, then eases
+  back to 1× over ~0.4 s so the view never snaps. Hit maths, scoring,
+  FLIGHT_MS impact moment, game rules and touch controls UNCHANGED
+  (rings 10/8/6/4, combo ×2, wind bonus +25, 3 levels × 3 arrows, win ≥
+  90). The shake/remount fix from §11 is untouched — no remount, no
+  0×0 view. Scream House + Hush untouched.
+- `archery.test.ts` — +6 regression tests (41 total in the file):
+  `DrawParams` carries no `shots`; after a scoring hit resolves nothing
+  is drawn at the impact point (arc/line recording mock); the in-flight
+  and nocked arrows are drawn `#111111` and the pale `#f4f8ff` shaft is
+  gone; `flightEase` endpoints/speeds/monotonicity; `flightZoomFactor`
+  1× → 1.5×; a late-flight frame applies a zoom transform (1.2–1.5×),
+  no zoom before the final approach, and the close-up eases out after
+  the hit. The obsolete `stuckArrowLength` floor test was removed with
+  the helper.
+
+**Tests (commit `fc7cf43`):** full suite **114 passed | 1 skipped
+(115)** — the 1 skipped is still the intentional door-slam repro.
+`tsc --noEmit` clean; `vite build` clean (snow-archery 164.43 kB JS,
+new bundle `index-P8efznpG.js`). Repo-local binaries used (pnpm not on
+PATH), same as §11.
+
+**Headless verification (chrome-headless-shell, CDP, 390×844 @ dpr 2,
+live build, 3 scoring shots, Score 0 → 8 → 18 → 31):** late-flight
+close-up measured 1.49× / 1.42× / 1.52× target radius vs baseline; after
+each hit the centre box showed 0 black pixels and gold 25/25/41 — the
+gold is only the bullseye pin (a permanent target feature, ~38 px²),
+no shaft or head dot remains; canvas backing stayed 752×563, page
+responsive after every hit (no CDP timeouts). Screenshots viewed: the
+late-flight frame shows the zoomed target with the black arrow (shaft +
+fletching + head, light outline) clearly visible near the rings; the
+after-hit frame shows a clean target, all rings, only the tiny gold pin
+at centre. The first verify run flagged the pin as a false positive
+(gold > 0); the check was corrected to gold ≤ 45 (pin + tolerance) and
+re-ran to PASS.
+
+**Deploy:** `main` `fc7cf43` pushed; `gh-pages` rebuilt manually per
+REMAINING.md §6 and force-pushed as `a4ff049` (from `4038a1c`) — the
+staging copy was taken from the live `gh-pages` branch, only
+`snow-archery/` was replaced. Note: fresh rebuilds of scream-house +
+hush were NOT byte-identical to live this time (minified identifiers
+differ — build non-determinism, source untouched), so their live files
+were kept as-is; verified after deploy that both still serve their
+original bundles. Live: `https://brilliyan010.github.io/echokit/snow-archery/`
+HTTP 200 serving the new bundle `index-P8efznpG.js` (was
+`index-BCTJUUHA.js`); landing, scream-house and hush all HTTP 200.
+
+**Still undone:** the entrant should re-playtest on his phone before
+the 5 Dec submit (touch feel, black-arrow readability, slow-mo feel);
+headless verification cannot replace a real-device check. Any further
+Kiro work is still blocked until the monthly request limit resets or the
+4,000 Kiroween credits are redeemed (unverified whether that restores
+requests).
