@@ -80,16 +80,21 @@ export function NoiseMeter({
   level,
   calibration,
   label = 'Noise',
+  quietThreshold,
 }: {
   level: number;
   calibration: Calibration;
   label?: string;
+  /** Optional teacher-set quiet line (Hush). Overrides the calibration-derived
+   *  marker so the threshold slider moves it immediately. */
+  quietThreshold?: number;
 }) {
   const t = calibration.thresholds;
+  const quiet = quietThreshold ?? t.silence;
   // Scale: 0..shout threshold maps to 0..100%.
   const pct = Math.min(100, Math.max(0, (level / Math.max(t.shout, 0.01)) * 100));
-  const quietPct = Math.min(100, (t.silence / Math.max(t.shout, 0.01)) * 100);
-  const state = level < t.silence ? 'quiet' : level < t.clap ? 'normal' : 'loud';
+  const quietPct = Math.min(100, (quiet / Math.max(t.shout, 0.01)) * 100);
+  const state = level < quiet ? 'quiet' : level < t.clap ? 'normal' : 'loud';
   return (
     <div className="echokit-meter" data-state={state} aria-label={`${label}: ${state}`}>
       <div className="echokit-meter-label">
@@ -101,7 +106,7 @@ export function NoiseMeter({
         <div className="echokit-meter-threshold" style={{ left: `${quietPct}%` }} />
       </div>
       <div className="echokit-meter-readout">
-        level {level.toFixed(3)} · quiet below {t.silence.toFixed(3)} · clap above{' '}
+        level {level.toFixed(3)} · quiet below {quiet.toFixed(3)} · clap above{' '}
         {t.clap.toFixed(3)}
       </div>
     </div>

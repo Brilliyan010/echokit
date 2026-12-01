@@ -84,8 +84,13 @@ export default function App() {
       setStats(createSession(Date.now()));
       setRunning(true);
     }
+    // If the mic was live, resume it after the fixture so monitoring continues.
+    const wasMic = engine.getMode() === 'mic';
     engine.startDemo(kind);
-    window.setTimeout(() => engine.stop(), DEMO_MS[kind]);
+    window.setTimeout(() => {
+      engine.stop();
+      if (wasMic) void engine.startMic();
+    }, DEMO_MS[kind]);
   };
 
   const stopSession = () => {
@@ -129,7 +134,7 @@ export default function App() {
         {flash && <p className="flash">{flash}</p>}
       </section>
 
-      <NoiseMeter level={level} calibration={engine.calibration} label="Room noise" />
+      <NoiseMeter level={level} calibration={engine.calibration} quietThreshold={threshold} label="Room noise" />
       {engine.error && <p className="error">Mic error: {engine.error} — try Demo Mode below.</p>}
 
       <section className="controls">
