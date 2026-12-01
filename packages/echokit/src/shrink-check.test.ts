@@ -18,9 +18,9 @@ describe('shrink sanity', () => {
       }
     })();
     expect(err).toBeDefined();
-    expect(err.message).toMatch(/Counterexample/);
+    expect(err?.message).toMatch(/Counterexample/);
     // Shrunk to the minimal failing value: 0 (the smallest n failing "n >= 1000").
-    expect(err.message).toMatch(/Counterexample: \[0\]/);
-    expect(err.message).toMatch(/Shrunk/);
+    expect(err?.message).toMatch(/Counterexample: \[0\]/);
+    expect(err?.message).toMatch(/Shrunk/);
   });
 });

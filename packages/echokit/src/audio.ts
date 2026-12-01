@@ -40,9 +40,17 @@ export function createMicEngine(
     },
     async start() {
       if (running) return;
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: false },
-      });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: false },
+        });
+      } catch (err) {
+        if (err && (err as DOMException).name === 'NotAllowedError') {
+          // Never a bare browser error: the message itself offers the way in.
+          throw new Error('Microphone permission denied.');
+        }
+        throw err instanceof Error ? err : new Error('Microphone is not available in this environment.');
+      }
       ctx = new AudioContext();
       const source = ctx.createMediaStreamSource(stream);
       analyser = ctx.createAnalyser();
