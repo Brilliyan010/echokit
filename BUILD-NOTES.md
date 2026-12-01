@@ -101,9 +101,12 @@ Only after that pass may the submission honestly say "built with Kiro".
 - **MCP fixture generator duplicates the fixture math** in `server.mjs`
   (dependency-free server). A byte-level cross-check vs the in-app fixtures
   is an open follow-up (spec `demo-mode` task 5).
-- **No GitHub repo, deploy, video, or submission exists yet** — those need
-  Brilliyan (accounts, video recording, Devpost submit). Nothing was pushed
-  or deployed from this environment.
+- **GitHub repo + Pages DONE 1 Dec 2026** (public `Brilliyan010/echokit`,
+  Pages at https://brilliyan010.github.io/echokit/ via `gh-pages`
+  branch — CI/Pages workflows could NOT be pushed: the gh token lacks
+  `workflow` scope; files backed up at
+  `~/workspace/kiroween-2026-workflows/`, see REMAINING.md).
+  Video + Devpost submission still need Brilliyan.
 - **Eligibility:** Indonesia was NOT in the exclusion list when the Rules
   were read on 18 Nov 2026 — re-check https://kiroween.devpost.com/rules
   immediately before submitting (the list has changed before).
