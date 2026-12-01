@@ -8,7 +8,7 @@ import { SoundDetector, clapConfidence } from './detector';
 import { calibrateFromLevels, defaultCalibration } from './calibration';
 import { EchoEventBus } from './event-bus';
 import { framesOf, makeClap, makeSilence } from './fixtures';
-import { rms } from './features';
+import { mulberry32, rms } from './features';
 import type { SoundEvent } from './types';
 
 const SR = 16000;
@@ -20,9 +20,20 @@ describe('PBT — the 5 EchoKit properties', () => {
       fc.property(
         fc.float({ min: Math.fround(0), max: Math.fround(0.009), noNaN: true }),
         fc.integer({ min: 1, max: 20 }),
-        (level, frames) => {
+        fc.integer({ min: 0, max: 2 ** 31 - 1 }),
+        (level, frames, seed) => {
           const d = new SoundDetector(defaultCalibration(), { sampleRate: SR });
-          const buf = new Float32Array(frames * FRAME).fill(level);
+          // Arbitrary sample-level noise, globally rescaled so the buffer's
+          // RMS lands at `level` — below the (default 0.01) noise floor.
+          const rand = mulberry32(seed);
+          const buf = new Float32Array(frames * FRAME);
+          for (let i = 0; i < buf.length; i++) buf[i] = rand() * 2 - 1;
+          const raw = rms(buf);
+          if (raw > 0) {
+            const s = level / raw;
+            for (let i = 0; i < buf.length; i++) buf[i] *= s;
+          }
+          expect(rms(buf)).toBeLessThanOrEqual(defaultCalibration().noiseFloor);
           const events = framesOf(buf, FRAME).flatMap((f, i) => d.feed(f, i * 64));
           expect(events.filter((e) => e.type === 'clap')).toHaveLength(0);
         },
