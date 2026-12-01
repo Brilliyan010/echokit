@@ -128,9 +128,17 @@ export function makeRound(level: number, rng: Rng = Math.random): { wind: number
   const maxWind = [0, 0.15, 0.3, 0.45][level] ?? 0.45;
   const radius = [0, 6, 5, 4][level] ?? 4;
   const z = [0, 30, 45, 60][level] ?? 60;
+  // Keep the whole target on-canvas: sy − R ≥ 3% of the canvas height.
+  // sy = h·(0.42 + 1.05·(12 − cy)/z), R = radius·1.05·h/z (see scene3d.project),
+  // so cy ≤ 12 + (0.42 − 0.03)/1.05 · z − radius. Level 3's moving target rides
+  // on top of cy, so its amplitude comes out of the same budget. Without
+  // this, a high target (cy ≈ 19 at L1) has its top clipped by the canvas edge.
+  const amp = level >= 3 ? 2.0 : 0;
+  const cyMax = 12 + ((0.42 - 0.03) / 1.05) * z - radius - amp;
+  const cy = 13 + rng() * Math.max(0, Math.min(6, cyMax - 13));
   const target: Target = {
     cx: (rng() - 0.5) * 6, // roughly straight ahead, a touch of variety
-    cy: 13 + rng() * 6,
+    cy,
     radius,
     z,
     stand: rng() < 0.5 ? 'tree' : 'snowman',

@@ -67,6 +67,7 @@ export default function App() {
   const gameRef = useRef(game);
   gameRef.current = game;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef(createScene());
   const dragRef = useRef<DragState | null>(null);
   const spaceT0Ref = useRef<number | null>(null);
@@ -74,6 +75,24 @@ export default function App() {
   const fxRef = useRef<Fx[]>([]);
   const viewRef = useRef<View>(makeView(300, 200));
   const lastTRef = useRef<number>(performance.now());
+
+  // Re-trigger the hit shake WITHOUT remounting the stage. The old code put
+  // key={shakeKey} on the stage div, so every scoring hit unmounted the whole
+  // stage — canvas included. The resize effect ([]) still held the OLD canvas
+  // element; its ResizeObserver fired on detach, measured 0×0, and set the
+  // view to makeView(0, 0). The next frame then spun the renderer forever in
+  // the sky loops (step v.w/N with v.w = 0) and the page froze — reproduced
+  // twice headless: two renderer processes pinned at 60–84% CPU, DevTools
+  // unresponsive after any scoring hit. The canvas itself is now stable, so
+  // the shake replays by toggling the class instead.
+  useEffect(() => {
+    if (!shakeKey) return;
+    const el = stageRef.current;
+    if (!el) return;
+    el.classList.remove('shake');
+    void el.offsetWidth; // force reflow so the animation restarts
+    el.classList.add('shake');
+  }, [shakeKey]);
 
   // Persist the best score when a run ends.
   useEffect(() => {
@@ -101,6 +120,9 @@ export default function App() {
     const canvas = canvasRef.current!;
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
+      // A 0×0 rect (detached / not laid out yet) must not become the view:
+      // makeView(0, 0) used to freeze the renderer in the sky loops.
+      if (rect.width <= 0 || rect.height <= 0) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(rect.width * dpr);
       canvas.height = Math.round(rect.height * dpr);
@@ -295,7 +317,7 @@ export default function App() {
         )}
       </div>
 
-      <div key={shakeKey} className={`stage ${shakeKey ? 'shake' : ''}`}>
+      <div ref={stageRef} className="stage">
         <canvas
           ref={canvasRef}
           onPointerDown={onPointerDown}

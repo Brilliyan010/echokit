@@ -9,6 +9,7 @@ import {
   clampAim,
   createGame,
   fireArrow,
+  makeRound,
   nudgeAim,
   powerFromHold,
   ringFor,
@@ -17,7 +18,16 @@ import {
   windLabel,
   type GameState,
 } from './archery';
-import { makeView, project, screenToPlane } from './scene3d';
+import {
+  createScene,
+  drawScene,
+  flightArrowSize,
+  makeView,
+  project,
+  screenToPlane,
+  stuckArrowLength,
+  type DrawParams,
+} from './scene3d';
 
 const rng0 = () => 0; // gust = 0.6·wind, scatter = −0.35 on both axes
 const rng1 = () => 1; // gust = 1.4·wind, scatter = +0.35 on both axes
@@ -252,5 +262,117 @@ describe('rounds and win/lose', () => {
     expect(windLabel(0)).toBe('calm');
     expect(windLabel(0.4)).toBe('→→→');
     expect(windLabel(-0.2)).toBe('←←');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Hand-fix regression tests (1 Dec 2026): the front-view 3D rework shipped
+// three rendering faults, found on Brilliyan's phone playtest. The worst was
+// a freeze: key={shakeKey} remounted the stage canvas on every scoring hit,
+// the resize effect kept the OLD canvas, its ResizeObserver measured 0×0,
+// the view became makeView(0, 0), and the sky loops (step v.w/N) spun
+// forever — two renderer processes pinned at 60–84% CPU, DevTools dead.
+// ---------------------------------------------------------------------------
+
+/** Minimal canvas-2d stand-in: absorbs every call, records method names. */
+function mockCtx(calls: string[] = []): CanvasRenderingContext2D {
+  const grad = { addColorStop: () => {} };
+  return new Proxy(
+    {},
+    {
+      get: (_t, k: string) => {
+        if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => grad;
+        return (..._a: unknown[]) => {
+          calls.push(k);
+        };
+      },
+      set: () => true,
+    },
+  ) as unknown as CanvasRenderingContext2D;
+}
+
+function frameParams(over: Partial<DrawParams> = {}): DrawParams {
+  return {
+    t: 0,
+    dt: 0.016,
+    target: { cx: 0, cy: 15, radius: 6, z: 30, stand: 'tree' },
+    targetY: 15,
+    aim: null,
+    power: 0,
+    wind: 0,
+    shots: [],
+    flight: null,
+    fx: [],
+    playing: true,
+    ...over,
+  };
+}
+
+describe('hand-fix: target stays fully on-canvas', () => {
+  it('makeRound clamps the L1 target height so its top never clips', () => {
+    const { target } = makeRound(1, () => 0.999);
+    expect(target.cy).toBeLessThanOrEqual(17.2);
+    expect(target.cy).toBeGreaterThanOrEqual(13);
+  });
+
+  it('worst-case target (max cy, max |cx|, L3 amplitude) fits at every level, phone viewports', () => {
+    // 390×844 @ dpr 2 and 412×915 @ dpr 2.625 (capped to 2 in the app)
+    for (const [w, h] of [
+      [752, 563],
+      [824, 618],
+    ] as const) {
+      const v = makeView(w, h, 0);
+      for (const level of [1, 2, 3] as const) {
+        const { target } = makeRound(level, () => 0.999);
+        const R = (target.radius * v.f) / target.z;
+        for (const cy of [target.cy, target.cy + (target.moving?.amplitude ?? 0)]) {
+          const c = project(v, target.cx, cy, target.z);
+          expect(c.sx - R).toBeGreaterThanOrEqual(0.02 * w);
+          expect(c.sx + R).toBeLessThanOrEqual(0.98 * w);
+          expect(c.sy - R).toBeGreaterThanOrEqual(0.02 * h);
+          expect(c.sy + R).toBeLessThanOrEqual(0.98 * h);
+        }
+        for (const cx of [-3, 3]) {
+          const c = project(v, cx, target.cy, target.z);
+          expect(c.sx - R).toBeGreaterThanOrEqual(0.02 * w);
+          expect(c.sx + R).toBeLessThanOrEqual(0.98 * w);
+        }
+      }
+    }
+  });
+});
+
+describe('hand-fix: arrow visibility floors', () => {
+  it('in-flight arrow never shrinks below the floor, even at the far target', () => {
+    const v = makeView(752, 563, 0);
+    // raw perspective size at L3 (z = 60): 0.45·f/60 ≈ 4.4 backing px — invisible
+    expect(flightArrowSize(v.f / 60, v.h)).toBeGreaterThanOrEqual(v.h * 0.06);
+    expect(flightArrowSize(v.f / 30, v.h)).toBeGreaterThanOrEqual(v.h * 0.06);
+    // near the bow the perspective size dominates the floor
+    expect(flightArrowSize(v.f / 1.2, v.h)).toBeGreaterThan(v.h * 0.06);
+  });
+
+  it('stuck arrows never shrink below the floor', () => {
+    const v = makeView(752, 563, 0);
+    expect(stuckArrowLength(v.f, 60, v.h)).toBeGreaterThanOrEqual(v.h * 0.09);
+    expect(stuckArrowLength(v.f, 30, v.h)).toBeGreaterThanOrEqual(v.h * 0.09);
+  });
+});
+
+describe('hand-fix: zero-view safety (the freeze)', () => {
+  it('drawScene with a zero view returns immediately instead of spinning', () => {
+    const calls: string[] = [];
+    const ctx = mockCtx(calls);
+    drawScene(ctx, createScene(), makeView(0, 0), frameParams());
+    // A hang here would fail the test by timeout; returning proves the guard.
+    expect(calls).toHaveLength(0);
+  });
+
+  it('drawScene with a normal view actually draws a frame', () => {
+    const calls: string[] = [];
+    const ctx = mockCtx(calls);
+    drawScene(ctx, createScene(), makeView(752, 563, 0), frameParams());
+    expect(calls).toContain('fillRect');
+    expect(calls).toContain('arc');
   });
 });

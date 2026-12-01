@@ -55,6 +55,19 @@ export function screenToPlane(v: View, zT: number, sx: number, sy: number): { x:
   };
 }
 
+/** In-flight arrow size (backing px): the perspective size, with a floor so
+ *  the arrow stays clearly visible even at the far target (at z = 30 the raw
+ *  perspective size is only ~9 backing px — nearly invisible). */
+export function flightArrowSize(scale: number, viewH: number): number {
+  return Math.max(0.45 * scale, viewH * 0.06);
+}
+
+/** Stuck-arrow length (backing px): perspective length, with a floor — the
+ *  raw 1.1·f/zT is ~22 backing px at L1, a hairline on a phone. */
+export function stuckArrowLength(f: number, zT: number, viewH: number): number {
+  return Math.max((1.1 * f) / zT, viewH * 0.09);
+}
+
 // ---------------------------------------------------------------------------
 // Scene state (snow, trees — generated once, mutated per frame)
 // ---------------------------------------------------------------------------
@@ -111,12 +124,13 @@ export function createScene(): Scene {
     r: rand(0.05, 0.14),
   }));
   // Trees flank the lane; keep the shooting corridor (|x| < 7) clear.
+  // Min depth 14: nearer trees project enormous and get cut off at the edges.
   const trees: Tree[] = [];
   for (let i = 0; i < 26; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     trees.push({
       x: side * rand(7.5, 34),
-      z: rand(7, 52),
+      z: rand(14, 52),
       h: rand(3.5, 8.5),
       kind: Math.random() < 0.12 ? 'snowman' : 'pine',
     });
@@ -201,12 +215,17 @@ function drawSky(ctx: CanvasRenderingContext2D, v: View, s: Scene, t: number): v
     const top = v.horizonY - v.h * (band === 0 ? 0.3 : 0.22);
     const bottom = v.horizonY - v.h * 0.06;
     ctx.moveTo(0, bottom);
-    for (let x = 0; x <= v.w; x += v.w / 8) {
-      const wave = Math.sin(phase + (x / v.w) * 5) * v.h * 0.04;
+    // Fixed segment count — NEVER step by v.w/N: a zero view (w = 0) would
+    // make the step 0 and this loop would spin forever, freezing the page.
+    const SEG = 8;
+    for (let i = 0; i <= SEG; i++) {
+      const x = (i / SEG) * v.w;
+      const wave = Math.sin(phase + (i / SEG) * 5) * v.h * 0.04;
       ctx.lineTo(x, top + wave);
     }
-    for (let x = v.w; x >= 0; x -= v.w / 8) {
-      const wave = Math.sin(phase + (x / v.w) * 5) * v.h * 0.04;
+    for (let i = SEG; i >= 0; i--) {
+      const x = (i / SEG) * v.w;
+      const wave = Math.sin(phase + (i / SEG) * 5) * v.h * 0.04;
       ctx.lineTo(x, bottom + wave * 0.5);
     }
     ctx.closePath();
@@ -224,7 +243,10 @@ function drawSky(ctx: CanvasRenderingContext2D, v: View, s: Scene, t: number): v
     ctx.beginPath();
     ctx.moveTo(0, v.horizonY + 1);
     const off = -v.camX * hill.parallax;
-    for (let x = 0; x <= v.w; x += v.w / 6) {
+    // Fixed segment count (see aurora above — never step by v.w/N).
+    const HSEG = 6;
+    for (let j = 0; j <= HSEG; j++) {
+      const x = (j / HSEG) * v.w;
       const k = (x + off) / v.w;
       const hy = v.horizonY - v.h * hill.h * (0.6 + 0.4 * Math.sin(k * 7 + i * 3));
       ctx.lineTo(x, hy);
@@ -363,11 +385,12 @@ function drawTargetStand(ctx: CanvasRenderingContext2D, v: View, p: DrawParams):
     ctx.lineTo(postTop.sx, postTop.sy);
     ctx.stroke();
   }
-  // flavour beside the target
+  // flavour beside the target — clamped so it stays on-screen at this depth
+  const compX = Math.max(-14, Math.min(14, target.cx + target.radius * 1.8));
   if (target.stand === 'tree') {
-    drawPine(ctx, v, { x: target.cx + target.radius * 1.8, z: zT - 1.5, h: target.radius * 1.6, kind: 'pine' });
+    drawPine(ctx, v, { x: compX, z: zT - 1.5, h: target.radius * 1.6, kind: 'pine' });
   } else {
-    drawSnowman(ctx, v, { x: target.cx + target.radius * 1.8, z: zT - 1.5, h: target.radius * 1.6, kind: 'snowman' });
+    drawSnowman(ctx, v, { x: compX, z: zT - 1.5, h: target.radius * 1.6, kind: 'snowman' });
   }
 }
 
@@ -413,16 +436,16 @@ function drawStuckArrows(ctx: CanvasRenderingContext2D, v: View, p: DrawParams):
   const zT = p.target.z;
   for (const s of p.shots) {
     const pt = project(v, s.impactX, s.impactY, zT);
-    const len = (1.1 * v.f) / zT;
+    const len = stuckArrowLength(v.f, zT, v.h);
     ctx.strokeStyle = '#f4f8ff';
-    ctx.lineWidth = Math.max(1, (0.08 * v.f) / zT);
+    ctx.lineWidth = Math.max(1, (0.08 * v.f) / zT, v.h * 0.006);
     ctx.beginPath();
     ctx.moveTo(pt.sx, pt.sy);
     ctx.lineTo(pt.sx - len, pt.sy - len * 0.55);
     ctx.stroke();
     ctx.fillStyle = '#ffd166';
     ctx.beginPath();
-    ctx.arc(pt.sx, pt.sy, Math.max(1, len * 0.12), 0, Math.PI * 2);
+    ctx.arc(pt.sx, pt.sy, Math.max(1, len * 0.18), 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -448,18 +471,18 @@ function drawFlight(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void
     else ctx.lineTo(a.sx, a.sy);
   }
   ctx.stroke();
-  // arrow: shaft + head, size shrinks with depth
+  // arrow: shaft + head, size shrinks with depth but never below the floor
   const a = pos(ease);
-  const sz = 0.45 * a.s;
+  const sz = flightArrowSize(a.s, v.h);
   ctx.strokeStyle = '#f4f8ff';
-  ctx.lineWidth = Math.max(1.2, 0.06 * a.s);
+  ctx.lineWidth = Math.max(1.2, 0.06 * a.s, v.h * 0.008);
   ctx.beginPath();
   ctx.moveTo(a.sx - sz, a.sy - sz * 0.35);
   ctx.lineTo(a.sx, a.sy);
   ctx.stroke();
   ctx.fillStyle = '#ffd166';
   ctx.beginPath();
-  ctx.arc(a.sx, a.sy, Math.max(1.5, sz * 0.16), 0, Math.PI * 2);
+  ctx.arc(a.sx, a.sy, Math.max(1.5, sz * 0.22), 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -493,43 +516,52 @@ function drawReticle(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): voi
 function drawBow(ctx: CanvasRenderingContext2D, v: View, power: number): void {
   const cx = v.w / 2;
   const cy = v.h * 0.86;
-  const rw = v.w * 0.16;
-  const rh = v.h * 0.16;
+  // Small enough to read as a bow, not a stray arc: ~10% of the width.
+  const rw = v.w * 0.1;
+  const rh = v.h * 0.11;
   ctx.save();
   ctx.strokeStyle = '#8a5a33';
-  ctx.lineWidth = Math.max(4, v.h * 0.014);
+  ctx.lineWidth = Math.max(3, v.h * 0.01);
   ctx.beginPath();
   ctx.ellipse(cx, cy, rw, rh, 0, Math.PI * 1.5, Math.PI * 2.5);
   ctx.stroke();
   // string: nock pulls back with the draw
-  const pull = power * v.w * 0.07;
+  const pull = power * v.w * 0.05;
   ctx.strokeStyle = 'rgba(240,244,255,0.85)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(cx - rw * 0.0, cy - rh);
   ctx.quadraticCurveTo(cx - pull, cy, cx, cy + rh);
   ctx.stroke();
+  // nocked arrow: short shaft + fletching at the string, so the bow reads
+  // as a bow even before the draw
   ctx.strokeStyle = '#d9c9a8';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(cx - rw * 0.7, cy + rh * 0.25);
+  ctx.moveTo(cx - rw * 0.55, cy + rh * 0.2);
   ctx.lineTo(cx - pull * 0.9, cy);
   ctx.stroke();
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.arc(cx - pull * 0.9, cy, Math.max(2, v.h * 0.006), 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
 function drawHudCanvas(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
-  // wind indicator, top centre
+  // wind indicator, top LEFT — top centre sits inside the target circle
+  // whenever the target rides high, and the text printed over the rings.
   const label = Math.abs(p.wind) < 0.03 ? 'calm' : `${p.wind > 0 ? '→' : '←'}${Math.abs(p.wind).toFixed(2)}`;
   ctx.save();
   ctx.font = `600 ${Math.round(v.h * 0.032)}px system-ui, sans-serif`;
   ctx.fillStyle = 'rgba(125,211,252,0.95)';
-  ctx.textAlign = 'center';
+  ctx.textAlign = 'left';
+  const x0 = v.w * 0.06;
   const n = Math.min(3, Math.ceil(Math.abs(p.wind) / 0.16));
-  ctx.fillText(`wind ${Math.abs(p.wind) < 0.03 ? '' : p.wind > 0 ? '→'.repeat(n) : '←'.repeat(n)}`, v.w / 2, v.h * 0.07);
+  ctx.fillText(`wind ${Math.abs(p.wind) < 0.03 ? '' : p.wind > 0 ? '→'.repeat(n) : '←'.repeat(n)}`, x0, v.h * 0.07);
   ctx.font = `500 ${Math.round(v.h * 0.022)}px system-ui, sans-serif`;
   ctx.fillStyle = 'rgba(159,179,217,0.85)';
-  ctx.fillText(label, v.w / 2, v.h * 0.105);
+  ctx.fillText(label, x0, v.h * 0.105);
   ctx.restore();
 
   // draw-power meter, bottom left of the bow
@@ -591,6 +623,10 @@ export function drawScene(
   v: View,
   p: DrawParams,
 ): void {
+  // A zero/negative view must never reach the draw code: with f = 0 every
+  // projection collapses, and (before the segment-count fix) the sky loops
+  // stepped by v.w/N would spin forever. Skip the frame instead.
+  if (!Number.isFinite(v.w) || !Number.isFinite(v.h) || v.w <= 0 || v.h <= 0) return;
   stepFlakes(scene, Math.min(p.dt, 0.1), p.wind);
   drawSky(ctx, v, scene, p.t);
   drawGround(ctx, v);
