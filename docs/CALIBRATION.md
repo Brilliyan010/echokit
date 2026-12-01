@@ -22,6 +22,38 @@ the room's noise floor, and every detector threshold is derived from it by
 | Typical room (default) | 0.010 | 0.014 | 0.016 – 0.032 | 0.090 | 0.190 |
 | Noisy classroom | 0.050 | 0.070 | 0.080 – 0.160 | 0.200 | 0.300 |
 
+## Session: door-slam false positive (sound-tuner, VM — no microphone)
+
+Calibration via `calibrateFromLevels` on synthetic quiet-room levels
+(±25% jitter, 30 s equivalent) at three floors, then every fixture plus a
+70 Hz door-slam thud fed through the real detector:
+
+| Target floor | derived noiseFloor | clap | shout | whisper band | events fired |
+|---|---|---|---|---|---|
+| 0.005 | 0.006 | 0.086 | 0.186 | 0.010–0.020 | clap ✓, shout ✓, hum ✓, silence ✓, **slam → clap (conf 0.69)** |
+| 0.010 | 0.012 | 0.092 | 0.192 | 0.020–0.039 | clap ✓, shout ✓, whisper ✓, hum ✓, silence ✓, **slam → clap (conf 0.62)** |
+| 0.050 | 0.062 | 0.246 | 0.370 | 0.099–0.197 | **clap fixture dead** (peak RMS 0.202 < 0.246), **slam → clap (conf 0.19)** |
+
+### Reproduced false positive — no threshold change made
+
+The door slam (peak RMS 0.25–0.33) is **louder than the real clap fixture**
+(0.202) and transient-like, so it fires `clap` at every noise floor. A clap
+threshold above the slam's level would also reject every real clap, so no
+`deriveThresholds()` rule can fix this; the discrimination must be
+spectral (low-frequency dominance ⇒ thud, not clap), which is detector
+logic owned by the event-detector spec, not the sound-tuner. Reproduction
+kept as a skipped test: `packages/echokit/src/door-slam.repro.test.ts`
+(fixture `makeDoorSlam`).
+
+### Second finding — noisy rooms need per-device calibration
+
+At floor 0.050, `clap = 4 × noiseFloor = 0.246` exceeds the real clap's
+0.202 peak: a normal clap cannot fire. This is the "incompatible rooms"
+case — the answer is per-device calibration (calibrate in the actual
+room), not a global compromise. No change made.
+
+**Thresholds unchanged; all five PBT properties still pass.**
+
 ## Invariants (enforced by tests + the MCP validator)
 - Ordering: silence < whisperLow < whisperHigh < clap < shout.
 - `clap` > 2 × `silence`, so quiet rooms never false-trigger claps (PBT property 1).

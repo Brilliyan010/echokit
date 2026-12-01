@@ -73,6 +73,24 @@ export function makeFixture(kind: FixtureKind, sampleRate: number): Float32Array
   }
 }
 
+/**
+ * A door slam: low-frequency (70 Hz + 140 Hz body) damped thud with a
+ * sharp attack. Energy-wise it is transient-like and LOUDER than a real
+ * clap, so it currently fires `clap` — a known false positive. Spectral
+ * discrimination is the event-detector spec's job, not a threshold.
+ */
+export function makeDoorSlam(sampleRate: number): Float32Array {
+  const len = Math.floor(sampleRate * 0.35);
+  const buf = new Float32Array(len);
+  const burst = Math.floor(sampleRate * 0.012);
+  for (let i = 0; i < len; i++) {
+    const t = i / sampleRate;
+    const attack = i < burst ? 1 : Math.exp(-(i - burst) / (sampleRate * 0.01));
+    buf[i] = (Math.sin(2 * Math.PI * 70 * t) + 0.3 * Math.sin(2 * Math.PI * 140 * t)) * 0.85 * attack;
+  }
+  return buf;
+}
+
 /** Split a buffer into consecutive frames of `frameSize` samples. */
 export function framesOf(buffer: Float32Array, frameSize: number): Float32Array[] {
   const frames: Float32Array[] = [];
