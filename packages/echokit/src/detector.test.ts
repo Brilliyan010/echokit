@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SoundDetector } from './detector';
-import { defaultCalibration } from './calibration';
+import { defaultCalibration, deriveThresholds } from './calibration';
+import { mulberry32 } from './features';
 import { framesOf, makeClap, makeHum, makeShout, makeSilence, makeWhisper } from './fixtures';
 import type { SoundEvent } from './types';
 
@@ -84,6 +85,24 @@ describe('SoundDetector', () => {
     buf.set(burst, Math.floor(SR * 0.5));
     const events = feedAll(d, buf);
     expect(events.filter((e) => e.type === 'clap')).toHaveLength(2);
+  });
+
+  it('setCalibration takes effect on the next frame (Req 5.1)', () => {
+    const quiet = { noiseFloor: 0.005, thresholds: deriveThresholds(0.005), sampleCount: 0, durationMs: 0 };
+    const noisy = { noiseFloor: 0.05, thresholds: deriveThresholds(0.05), sampleCount: 0, durationMs: 0 };
+    // Mid-level transient: above the quiet clap threshold (~0.086),
+    // below the noisy one (~0.2).
+    const buf = new Float32Array(Math.floor(SR * 0.3));
+    const rand = mulberry32(5);
+    const burst = Math.floor(SR * 0.008);
+    for (let i = 0; i < burst; i++) buf[i] = (rand() * 2 - 1) * 0.5;
+
+    const dQuiet = new SoundDetector(quiet, { sampleRate: SR });
+    expect(feedAll(dQuiet, buf).filter((e) => e.type === 'clap')).toHaveLength(1);
+
+    const dRecal = new SoundDetector(quiet, { sampleRate: SR });
+    dRecal.setCalibration(noisy);
+    expect(feedAll(dRecal, buf).filter((e) => e.type === 'clap')).toHaveLength(0);
   });
 
   it('clap latency is one frame (~64 ms), under the 150 ms budget', () => {
