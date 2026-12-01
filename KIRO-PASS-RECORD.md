@@ -16,9 +16,11 @@ record, not from memory.
   approved by the entrant on his phone 1 Dec 19:51 WIB
   (`kiro-cli whoami` → "Logged in with Builder ID, Email:
   baruakun09714@gmail.com"). Never logged out.
-- **Final state:** `main` HEAD `0a062cc`, pushed to origin; `gh-pages`
-  `858dbca`, pushed; live site verified HTTP 200 for the landing page and
-  all three apps.
+- **Final state:** `main` HEAD `6dc0a33`, pushed to origin; `gh-pages`
+  `99e4a8e`, pushed; live site verified HTTP 200 for the landing page and
+  all three apps (snow-archery serving the new front-view 3D bundle).
+  (Was `0a062cc` / `858dbca` at the end of the original pass; see §10
+  for the front-view 3D rework.)
 
 ## How Kiro was driven (method)
 
@@ -438,3 +440,74 @@ Run after the last Kiro turn, before writing this record:
   install.sh, STATUS.md).
 - Kiro session store (tool outputs, incl. MCP): `~/.kiro/sessions/`.
 - This record: `~/workspace/kiroween-2026/KIRO-PASS-RECORD.md`.
+
+## 10. Snow Archery front-view 3D rework (1 Dec 2026, evening)
+
+Entrant request, in two messages: "Aku mau yg dari depan bukan dari
+samping" (front view, not side view), then "Buat 3D" (make it 3D).
+Session sess_f1530776-07cd-4d94-9817-38a44a262248, **5.507 credits**
+(final `session_usage`). Transcript:
+`~/workspace/.tmp-work/kiro-snow-archery-3d.jsonl` (+ `.err`, prompt in
+`kiro-snow-archery-3d-prompt.md`).
+
+**What Kiro built** (spec `.kiro/specs/snow-archery/` updated first,
+tasks R1–R6 marked done, R7 open):
+- `src/scene3d.ts` (new): hand-rolled perspective projection onto
+  canvas 2D — `screenX = w/2 + f·(x − camX)/z`,
+  `screenY = horizonY + f·(eyeY − y)/z`, `scale = f/z`. Camera at the
+  player's eye looking down +z at the target plane. Ground plane with
+  converging lanes, depth-sorted billboard trees, 3D snowfall particles
+  (parallax from projection), aurora/stars/hills, camera sway, arrow
+  flight into depth with trail, impact bursts, score popups, wind
+  indicator. No 3D engine, no new dependencies.
+- `src/archery.ts`: front-view plane model — target plane at depth zT
+  (30/45/60 by level), hold-to-draw power ramp (replaces drag-distance
+  power: the drag now moves the aim, which is what "aim with your
+  finger" needs in a front view), wind drift on the plane, radial ring
+  scoring, moving target evaluated at impact time; same 3 levels × 3
+  arrows, win ≥ 90, bullseye combo ×2, +25 wind-read bonus.
+- `src/App.tsx` + `styles.css`: single-canvas scene via rAF loop,
+  pointer events (press = aim under finger, hold = draw, release =
+  fire, tap = re-aim), keyboard fallback (arrows + Space), DOM HUD +
+  all screens, best score in localStorage. Touch-only — no microphone,
+  no voice events, no calibration.
+- `src/archery.test.ts`: 17 → 28 tests (front-view logic: hold→power,
+  aim clamp, drift, rings, combo, wind bonus, moving target at impact,
+  rounds, win/lose; projection tests: distance shrinks apparent size,
+  screenToPlane inverts project at the target depth).
+- **Cut (by design, recorded in tasks.md):** no 3D engine/meshes —
+  perspective-projected canvas 2D instead (bundle size, phone perf).
+  This is real perspective 3D, not a flat image.
+
+**The session died on a quota stop, not a transient reset.** Near the
+end of the turn — after the build was green and Kiro was about to run
+the full test suite — the turn failed with
+`ServiceQuotaExceededException`, reason `MONTHLY_REQUEST_COUNT`:
+"You've reached your monthly usage limit. Please return next month to
+continue building." (`UsageLimitReachedError`, code -32000, request
+f3bd9e59-6e49-437b-b892-9b4c7b85930b, 2026-12-01T14:48:44Z.) Per the
+task brief the operator STOPPED there: no resume attempt, no payment,
+no hand-coding. Note: credits remain (≈ 50 − 17.8 − 5.5 ≈ 26.7), so
+the binding limit is the Free plan's MONTHLY REQUEST COUNT, not the
+credit balance. Whether redeeming the pending 4,000 Kiroween credits
+restores requests is UNVERIFIED — do not claim it until tested.
+
+**Operator verification (independent, after the stop):**
+- `pnpm test`: **101 passed | 1 skipped (102)** — the 1 skipped is
+  still the intentional door-slam repro; archery 28/28.
+- `pnpm --filter snow-archery build`: ✓ 164.30 kB JS / 2.74 kB CSS
+  (was 156.7 kB — the 3D is canvas math, no heavy library).
+- `pnpm typecheck`: ✓ clean. Scream House + Hush untouched and green.
+- Commit `6dc0a33` (operator, identity Brilliyan010), pushed to
+  origin/main. `gh-pages` rebuilt manually per REMAINING.md §6 and
+  force-pushed as `99e4a8e` (from `858dbca`).
+- Live: `https://brilliyan010.github.io/echokit/snow-archery/` HTTP 200
+  serving the new bundle `index-zVfo5rH_.js` (164,301 bytes, contains
+  the projection code); landing HTTP 200 linking all three games;
+  scream-house + hush still HTTP 200.
+
+**Still undone:** R7 — real phone playtest of the new front view
+(touch feel, aim readability, small-screen layout) before the 5 Dec
+submit; needs a physical device. Any further Kiro work is blocked
+until the monthly request limit resets or credits are redeemed (see
+above — unverified).
