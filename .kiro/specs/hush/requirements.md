@@ -24,6 +24,11 @@ Hush is the utility demo: a noise monitor for classrooms and libraries. It prove
 #### Acceptance Criteria
 1. WHEN class mode is on and the level goes over the threshold THEN the guardian card SHALL show a gentle warning.
 2. WHEN the teacher moves the threshold slider THEN the quiet line SHALL update immediately.
+   (Clarification, added on review: this is observable through the App's
+   `quietThreshold` state, passed as the `quietThreshold` prop to the
+   `NoiseMeter` component and read by the streak logic — moving the slider
+   re-renders the meter and re-evaluates "quiet" on the next 10 Hz sample,
+   with no restart of monitoring.)
 
 ### Requirement 4: No-mic fallback
 **User Story:** As a librarian evaluating the app, I want to try it without a microphone.
