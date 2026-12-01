@@ -5,4 +5,5 @@ export default defineWorkspace([
   'packages/echokit-react',
   'apps/scream-house',
   'apps/hush',
+  'apps/snow-archery',
 ]);

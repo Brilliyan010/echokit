@@ -24,26 +24,32 @@ React hooks (`useSoundEvent`, `useNoiseLevel`), **Demo Mode** (synthetic
 audio, so the app works with no microphone), and property-based tests for
 the detectors.
 
-## The two demo apps (Skeleton Crew proof)
+## The demo apps (Skeleton Crew proof)
 
-Same foundation, two genres:
+Same foundation, three apps:
 
 - **Scream House** (`apps/scream-house`) — a haunted-house game: shout to
   banish ghosts, whisper to sneak between rooms, clap to light candles.
 - **Hush** (`apps/hush`) — a quiet-room monitor for teachers and librarians:
   live ghost meter, quiet streaks, session statistics, class mode.
+- **Snow Archery** (`apps/snow-archery`) — a touch-only archery game in a
+  snowy night forest: press to aim, pull to draw, release to fire. Wind
+  gusts, moving targets, a bullseye combo, and no microphone at all —
+  built for a phone with fingers only.
 
 ## Try it online (no clone needed)
 
-Both apps are deployed on GitHub Pages:
+All three apps are deployed on GitHub Pages:
 
 - **Scream House:** https://brilliyan010.github.io/echokit/scream-house/
 - **Hush:** https://brilliyan010.github.io/echokit/hush/
+- **Snow Archery:** https://brilliyan010.github.io/echokit/snow-archery/
 - Landing page: https://brilliyan010.github.io/echokit/
 
-Deployed automatically by [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
-on every push to `main`. No microphone needed — use Demo Mode or the
-keyboard fallback (`C` clap, `S` shout, `W` whisper).
+Deployed from `main` (workflow pending upload — see `REMAINING.md` §6; until
+then re-deployed by a manual branch-based `gh-pages` push). No microphone
+needed for any app — Scream House and Hush have Demo Mode and a keyboard
+fallback, Snow Archery is touch-only.
 
 ## Quick start
 
@@ -51,20 +57,21 @@ keyboard fallback (`C` clap, `S` shout, `W` whisper).
 git clone https://github.com/Brilliyan010/echokit.git
 cd echokit
 pnpm install
-pnpm dev        # Scream House on :5173, Hush on :5174
+pnpm dev        # Scream House :5173, Hush :5174, Snow Archery :5175
 ```
 
 ```bash
 pnpm test       # unit + property-based tests (Vitest + fast-check)
-pnpm build      # builds both apps
+pnpm build      # builds all apps
 pnpm validate-kiro   # checks the /.kiro structure
 ```
 
 ## Try it without a microphone
 
-Both apps have **Demo Mode**: synthetic audio (clap, shout, whisper,
-silence) played through the *real* detector pipeline — no mic needed.
-There is also a keyboard fallback: `C` clap, `S` shout, `W` whisper.
+Scream House and Hush have **Demo Mode**: synthetic audio (clap, shout,
+whisper, silence) played through the *real* detector pipeline — no mic
+needed. They also have a keyboard fallback: `C` clap, `S` shout, `W` whisper.
+Snow Archery needs neither: it is played entirely by touch.
 
 ## Build your own app from the template
 
@@ -89,7 +96,8 @@ useSoundEvent(engine, 'clap', () => lightCandle());
   `SoundDetector`, the typed event bus, and deterministic audio fixtures.
 - `packages/echokit-react` — `useEchoKit`, `useSoundEvent`, `useNoiseLevel`,
   `CalibrationWizard`, `NoiseMeter`.
-- `tools/create-echokit-app` — scaffolding CLI.
+- `tools/create-echokit-app` — scaffolding CLI (incomplete template; copy
+  an existing app instead).
 - `tools/echokit-mcp` — custom MCP server: `validate_event_config`,
   `generate_fixture`, `list_events`.
 - `.kiro/` — 9 specs, 4 hooks, 3 steering docs, MCP config, and the
