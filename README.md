@@ -36,7 +36,7 @@ Same foundation, two genres:
 ## Quick start
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/Brilliyan010/echokit.git
 cd echokit
 pnpm install
 pnpm dev        # Scream House on :5173, Hush on :5174

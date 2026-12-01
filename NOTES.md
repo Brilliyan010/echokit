@@ -68,14 +68,24 @@ MCP asal tempel; satu spec raksasa/tidak dipakai; hook generik auto-README; demo
 - **Milestone**: repo 18 Nov → spec 19–20 Nov → Pass Kiro #1 21–23 Nov → event bus + Demo Mode 24–25 Nov → Scream House 26–28 Nov → Hush 29–30 Nov → polish 1 Des → deploy + blog/sosial 2 Des → **SUBMIT 3 Des** (buffer sebelum deadline 5 Des 05:00 WIB).
 - **Peringatan jujur (dari desain)**: Kiro tidak tersedia di environment ini — build WAJIB mencakup satu pass nyata dengan Kiro di mesin Brilliyan/Kiro Web sebelum submit, dan write-up harus menceritakan pemakaian Kiro yang sebenarnya terjadi (bukan yang direncanakan).
 
-## 5. Status & langkah berikut
+## 5. Build SELESAI & terverifikasi (18 Nov 2026, diverifikasi koordinator)
+
+- **Repo:** `~/workspace/kiroween-2026/` — monorepo pnpm workspaces (React + Vite + TypeScript strict), commit lokal `3eaa195` (git init + commit; **tidak di-push**).
+- **Yang dibangun**: `packages/echokit` (core: RMS/peak, pitch autocorrelation 60–800 Hz, deteksi transient, kalibrasi noise floor, SoundDetector 5 event, typed event bus, fixture sintetis, adapter mic); `packages/echokit-react` (useEchoKit, useSoundEvent, useNoiseLevel, useCalibrated, CalibrationWizard, NoiseMeter); `apps/scream-house` (3 ruangan, hantu spawn/serang 9 detik, teriak +100, bisik +25, tepuk +10/nyawa lilin maks 3, Demo Mode + keyboard C/S/W/H); `apps/hush` (ghost meter live, quiet streak, statistik sesi, mode kelas + ambang, riwayat localStorage); `tools/create-echokit-app` (CLI scaffolding, smoke OK); `tools/echokit-mcp` (MCP server stdio JSON-RPC: list_events, validate_event_config, generate_fixture, smoke OK).
+- **`/.kiro`**: 9 spec × (requirements/design/tasks), 4 hook JSON domain, 3 steering doc, `settings/mcp.json` (Context7 + echokit-mcp), agent `sound-tuner`. Lolos `pnpm validate-kiro`.
+- **Dokumen**: README.md (EN), LICENSE MIT, docs/CALIBRATION.md, docs/DEMO-SCRIPT.md (naskah 2:50), BUILD-NOTES.md, CI (test+build+validate) + deploy GitHub Pages (`.github/workflows/`).
+- **Verifikasi koordinator (dijalankan sendiri)**: `pnpm test` → **49/49 HIJAU, 8 file** (core 33 incl. 5 properti PBT fast-check, hooks 2, game 10, session 4). Build agent juga melaporkan: `pnpm build` OK (kedua app ~162 KB JS each), `tsc --noEmit` bersih, `vite preview` + `pnpm dev` HTTP 200, smoke test tools OK. Dua bug nyata ditemukan & diperbaiki selama build (fast-check v4 butuh bound float 32-bit; klasifikasi clap-vs-shout butuh uji transient-like sliding-window).
+- **Penyimpangan dari desain (dicatat di BUILD-NOTES)**: pnpm tidak tersedia — diinstal via npm (10.34.9); tanpa Tailwind (CSS tulis tangan, hasil visual setara); kalibrasi di app 5 detik (quick) vs default library/spec 30 detik.
+- **Kejujuran (BUILD-NOTES.md)**: struktur `/.kiro` ditulis tangan mengikuti format Kiro yang sesungguhnya tapi **belum pernah diproses oleh Kiro** — tidak ada CLI `kiro`/`~/.kiro`/AWS CLI di environment ini, dan pekerjaan ini **tidak boleh diklaim dibuat oleh Kiro**. SEBELUM SUBMIT wajib satu pass nyata dengan Kiro (di mesin Brilliyan / Kiro Web) + langkah-langkahnya terperinci di BUILD-NOTES.md.
+
+## 6. Status & langkah berikut
 
 - [x] Riset rules (research/rules.md)
 - [x] Analisis pemenang (research/winners.md)
 - [x] Desain (DESIGN.md) — EchoKit, Skeleton Crew
-- [ ] Build (agen build jalan — repo + core + 2 app + /.kiro + test hijau + BUILD-NOTES.md)
-- [ ] Materi submit (README, deskripsi, naskah demo, write-up Kiro)
-- [ ] Submit — BUTUH Brilliyan (akun Devpost/Kiro, klaim kredit, video, submit). Jangan submit tanpa persetujuan eksplisit dia.
+- [x] Build (repo + core + 2 app + /.kiro + test 49/49 hijau — terverifikasi koordinator)
+- [ ] Materi submit (README, deskripsi, naskah demo, write-up Kiro — naskah demo sudah ada di docs/DEMO-SCRIPT.md; write-up Devpost menunggu pass Kiro nyata agar jujur)
+- [ ] Submit — BUTUH Brilliyan (lihat bawah). Jangan submit tanpa persetujuan eksplisit dia.
 
 **Yang butuh Brilliyan (segera):**
 1. Klaim kredit Kiro gratis 4.000 via https://forms.gle/ykuadfNyNdWdbJfH9 SEBELUM 2 Des 03:00 WIB (butuh: terdaftar di hackathon + akun Kiro + Kiro User ID + kategori; verifikasi ID selfie + KTP/paspor via Didit).
