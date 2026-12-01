@@ -42,4 +42,38 @@ describe('EchoEventBus', () => {
     bus.emit(ev('clap', 1));
     expect(got).toHaveLength(1);
   });
+
+  it('subscribing mid-emit does not affect the current emit (Req 1.4)', () => {
+    const bus = new EchoEventBus();
+    const late: SoundEvent[] = [];
+    let subscribedMidEmit = false;
+    bus.subscribe(() => {
+      if (!subscribedMidEmit) {
+        subscribedMidEmit = true;
+        bus.subscribe((e) => late.push(e));
+      }
+    });
+    bus.emit(ev('clap', 1));
+    // The late subscriber missed the in-flight event...
+    expect(late).toHaveLength(0);
+    // ...but receives the next one normally.
+    bus.emit(ev('clap', 2));
+    expect(late).toEqual([ev('clap', 2)]);
+  });
+
+  it('unsubscribing mid-emit does not corrupt the current emit (Req 1.4)', () => {
+    const bus = new EchoEventBus();
+    const others: SoundEvent[] = [];
+    const off = bus.subscribe(() => {
+      // First handler unsubscribes itself mid-emit.
+      off();
+    });
+    bus.subscribe((e) => others.push(e));
+    bus.emit(ev('clap', 1));
+    bus.emit(ev('clap', 2));
+    // The handler is gone after the emit...
+    expect(bus.subscriberCount).toBe(1);
+    // ...but the emit in flight completed: others got both events.
+    expect(others).toEqual([ev('clap', 1), ev('clap', 2)]);
+  });
 });

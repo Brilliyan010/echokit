@@ -76,6 +76,70 @@ export function createEngine(): EngineHandle {
     mic = null;
   };
 
+  // Local bound functions (never `this`) so destructuring the handle
+  // cannot break a method.
+  const startMic = async (): Promise<void> => {
+    stopDemo();
+    stopMic();
+    mode = 'mic';
+    mic = createMicEngine((frame) => onFrame(frame, performance.now()));
+    await mic.start();
+  };
+
+  const startDemo = (kind: FixtureKind): void => {
+    stopMic();
+    stopDemo();
+    mode = 'demo';
+    const buffer = makeFixture(kind, SAMPLE_RATE);
+    const frames = framesOf(buffer, FRAME_SIZE);
+    let i = 0;
+    let t = performance.now();
+    demoTimer = setInterval(() => {
+      if (frames.length === 0) return;
+      const frame = frames[i % frames.length];
+      // Loop the fixture; keep the clock monotonic.
+      t += 64;
+      onFrame(frame, t);
+      i++;
+    }, 64);
+  };
+
+  const stop = (): void => {
+    stopDemo();
+    stopMic();
+    mode = 'idle';
+    level = 0;
+  };
+
+  const calibrate = async (durationMs = 30000): Promise<Calibration> => {
+    // Calibrate from live mic levels; if the mic is not running yet,
+    // start it first so calibration measures the real room.
+    if (mode !== 'mic') await startMic();
+    const levels: number[] = [];
+    const started = performance.now();
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        levels.push(level);
+        if (performance.now() - started >= durationMs) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 100);
+    });
+    calibration = calibrateFromLevels(levels, durationMs);
+    detector.setCalibration(calibration);
+    try {
+      localStorage.setItem('echokit:calibration', JSON.stringify(calibration));
+    } catch {
+      // Storage unavailable (private mode, etc.) — calibration still works in-memory.
+    }
+    return calibration;
+  };
+
+  const simulate = (type: SoundEvent['type']): void => {
+    emit({ type, confidence: 1, timestamp: performance.now(), level });
+  };
+
   return {
     bus,
     detector,
@@ -83,68 +147,11 @@ export function createEngine(): EngineHandle {
     getLevel: () => level,
     getCalibration: () => calibration,
     getEvents: () => [...events],
-
-    async startMic() {
-      stopDemo();
-      stopMic();
-      mode = 'mic';
-      mic = createMicEngine((frame) => onFrame(frame, performance.now()));
-      await mic.start();
-    },
-
-    startDemo(kind: FixtureKind) {
-      stopMic();
-      stopDemo();
-      mode = 'demo';
-      const buffer = makeFixture(kind, SAMPLE_RATE);
-      const frames = framesOf(buffer, FRAME_SIZE);
-      let i = 0;
-      let t = performance.now();
-      demoTimer = setInterval(() => {
-        if (frames.length === 0) return;
-        const frame = frames[i % frames.length];
-        // Loop the fixture; keep the clock monotonic.
-        t += 64;
-        onFrame(frame, t);
-        i++;
-      }, 64);
-    },
-
-    stop() {
-      stopDemo();
-      stopMic();
-      mode = 'idle';
-      level = 0;
-    },
-
-    async calibrate(durationMs = 30000) {
-      // Calibrate from live mic levels; if the mic is not running yet,
-      // start it first so calibration measures the real room.
-      if (mode !== 'mic') await this.startMic();
-      const levels: number[] = [];
-      const started = performance.now();
-      await new Promise<void>((resolve) => {
-        const timer = setInterval(() => {
-          levels.push(level);
-          if (performance.now() - started >= durationMs) {
-            clearInterval(timer);
-            resolve();
-          }
-        }, 100);
-      });
-      calibration = calibrateFromLevels(levels, durationMs);
-      detector.setCalibration(calibration);
-      try {
-        localStorage.setItem('echokit:calibration', JSON.stringify(calibration));
-      } catch {
-        // Storage unavailable (private mode, etc.) — calibration still works in-memory.
-      }
-      return calibration;
-    },
-
-    simulate(type: SoundEvent['type']) {
-      emit({ type, confidence: 1, timestamp: performance.now(), level });
-    },
+    startMic,
+    startDemo,
+    stop,
+    calibrate,
+    simulate,
   };
 }
 
