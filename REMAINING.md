@@ -133,18 +133,24 @@ work done through another harness doesn't count.
 - Public repo: https://github.com/Brilliyan010/echokit (`main`
   branch, MIT license, `/.kiro` at root, two app folders).
   Live site: https://brilliyan010.github.io/echokit/
-  (Scream House + Hush underneath).
-- **CI + Pages workflows are NOT in the repo yet.** The `gh` token
-  used to publish lacks the `workflow` scope, so GitHub refused the
-  push of `.github/workflows/`. The two files are backed up at
-  `~/workspace/kiroween-2026-workflows/` (local only). To add them:
-  (a) GitHub web UI — repo → Add file → Upload files → upload
-  `ci.yml` + `pages.yml` from that backup folder; or (b) run
-  `gh auth refresh -s workflow` (needs your GitHub approval in the
-  browser) and then re-push them. Until then, no automatic CI runs
-  on push.
-- **Pages is branch-based, not Actions-based.** After the Kiro pass
-  changes the code, the live site must be rebuilt + repushed by hand:
+  (Scream House + Hush underneath) — re-deployed 1 Dec 2026 from a
+  fresh build (branch-based `gh-pages` push), both app URLs 200.
+- **CI + Pages workflows: written and verified, still NOT on GitHub.**
+  `ci.yml` + `pages.yml` now live in the repo at
+  `.github/workflows/` (committed locally), every step verified on
+  this machine. The `gh` token still lacks the `workflow` scope, so
+  GitHub rejects the push and the contents API. To publish them:
+  (a) GitHub web UI — Add file → Upload files → upload both; or
+  (b) `gh auth refresh -s workflow`, then `git push origin main`
+  (the local commit with `.github/` is already prepared). After
+  upload, set Settings → Pages → Source to **GitHub Actions**;
+  the manual `gh-pages` push below then goes away.
+- **Lockfile fix (1 Dec 2026):** `pnpm-lock.yaml` was stale vs
+  `packages/echokit-react/package.json`, so a clean clone with
+  `pnpm install --frozen-lockfile` failed. Regenerated and pushed;
+  clean-clone install/build/test/validate now all pass.
+- **Pages is branch-based until the workflow is uploaded.** After
+  code changes, rebuild + repush by hand:
   ```bash
   cd ~/workspace/kiroween-2026 && pnpm build
   rm -rf /tmp/echokit-site && mkdir -p /tmp/echokit-site/scream-house /tmp/echokit-site/hush

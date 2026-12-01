@@ -1,8 +1,7 @@
 # Tasks: deploy-docs
 
 - [x] 1. Root README (install/run/demo/scaffold) + MIT LICENSE
-- [x] 2. CI workflow (test + build + validate-kiro)
-- [x] 3. GitHub Pages deploy workflow
-- [x] 4. `docs/CALIBRATION.md` + `docs/DEMO-SCRIPT.md` + `BUILD-NOTES.md`
-- [ ] 5. Clean-clone test on a second machine (before submit)
-- [ ] 6. Confirm both Pages URLs are live (after first push — needs Brilliyan)
+- [x] 2. CI workflow (test + build + validate-kiro) — verified step-by-step locally (install, validate-kiro, typecheck, 69 tests, tool smoke tests, build); file exists at `.github/workflows/ci.yml` but **cannot be pushed with the current token** (no `workflow` scope, GitHub rejects both push and contents API). Needs `gh auth refresh -s workflow` (owner) or web-UI upload, then it runs on push.
+- [x] 3. GitHub Pages deploy workflow — file exists at `.github/workflows/pages.yml`, assembly step simulated locally (site builds, landing page + both app folders verified). Not yet on GitHub (same token blocker). Meanwhile the live site is branch-based (`gh-pages`) and re-deployed manually; after the workflow is uploaded, switch Pages source to "GitHub Actions".
+- [ ] 5. Clean-clone test on a second machine (before submit) — proxy done 1 Dec 2026 on this machine: fresh clone → `pnpm install --frozen-lockfile` (fixed a stale lockfile first) → build → 69 tests → validate-kiro → tool smoke tests, all green. Still needs a true second machine.
+- [ ] 6. Confirm both Pages URLs are live (after first push — needs Brilliyan) — both URLs verified live (HTTP 200, new build served): https://brilliyan010.github.io/echokit/scream-house/ and /hush/. Unchecked only because the Actions-based deploy has not run yet (workflows not pushed); currently served from `gh-pages` branch.
