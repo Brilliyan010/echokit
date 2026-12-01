@@ -1,41 +1,60 @@
 /**
- * Snow Archery — pure game logic (no React, no audio, no DOM). Fully
- * unit-tested. Touch-only by design: the player aims by pressing on the
- * range and draws power by dragging; releasing fires the arrow.
+ * Snow Archery — pure game logic (no React, no DOM, no canvas). Front-view
+ * 3D rework: the player faces the target head-on down the range. All aim /
+ * impact / target coordinates are WORLD UNITS on the target plane:
  *
- * Board: 100 wide × 60 tall (x right, y up). Wind is a signed x-drift; more
- * draw power = less time in the air = less drift.
+ *   x — lateral (0 = straight down-range), y — height above ground (y = 0).
+ *   The plane sits at depth zT (30 / 45 / 60 by level) from the camera;
+ *   zT only affects apparent size (projection), never the hit maths.
  *
- * Rounds: 3 levels × 3 arrows. Rings 10 / 8 / 6 / 4 / 0. Consecutive
- * bullseyes build a combo multiplier (up to ×2). A scoring hit aimed upwind
- * against a real gust earns +25. Final score ≥ 90 wins, below loses.
+ * Touch: the finger's position IS the aim (perspective-correct under the
+ * finger via scene3d's inverse projection); holding the finger draws the
+ * bow (power ramps 0→1 over ~0.8 s); releasing fires. A quick tap re-aims.
+ *
+ * Rings 10 / 8 / 6 / 4 / 0 by radial distance. Consecutive bullseyes build a
+ * combo (up to ×2). A scoring hit aimed upwind against a real gust earns
+ * +25. 3 levels × 3 arrows; final score ≥ 90 wins, below loses.
  */
 
 export type Phase = 'menu' | 'playing' | 'paused' | 'levelClear' | 'won' | 'lost';
 
-export const BOARD_W = 100;
-export const BOARD_H = 60;
 export const LEVELS = 3;
 export const ARROWS_PER_ROUND = 3;
 export const WIN_SCORE = 90;
 export const WIND_BONUS = 25;
-/** Board units of drag for full power. */
-export const MAX_PULL = 40;
-/** Arrow flight time in ms — also when the UI reveals the impact. */
-export const FLIGHT_MS = 450;
+/** Arrow flight time in ms — the moving target is evaluated at now + this. */
+export const FLIGHT_MS = 600;
+/** Hold this long (ms) for a full draw. */
+export const DRAW_MS = 800;
+/** Below this power a release is just a re-aiming tap, not a shot. */
+export const MIN_POWER = 0.05;
 /** Combo: each consecutive bullseye adds this to the multiplier, cap ×2. */
 export const COMBO_STEP = 0.25;
 export const COMBO_CAP = 2;
 
+/** Aim clamp on the target plane (world units). */
+export const AIM_MIN_X = -30;
+export const AIM_MAX_X = 30;
+export const AIM_MIN_Y = 1;
+export const AIM_MAX_Y = 55;
+
+/** Camera height the renderer uses (kept here so tests share the world). */
+export const EYE_Y = 12;
+/** Where the bow is, in world units (in front of the camera, low). */
+export const BOW = { x: 0, y: 9, z: 1.2 };
+
 export interface Target {
+  /** Lateral world offset of the centre on the plane. */
   cx: number;
   /** Base centre height; the live height is `targetYAt(target, t)`. */
   cy: number;
-  /** Outer ring radius. */
+  /** Outer ring radius in world units (6 / 5 / 4 by level). */
   radius: number;
-  /** Purely visual: what the target hangs on. */
+  /** Depth of the target plane (30 / 45 / 60) — pure rendering input. */
+  z: number;
+  /** Purely visual: what stands beside the target. */
   stand: 'tree' | 'snowman';
-  /** Moving targets (level 3). */
+  /** Moving targets (level 3): drifts up/down on the plane. */
   moving?: { amplitude: number; periodMs: number };
 }
 
@@ -84,8 +103,18 @@ function pushLog(state: GameState, line: string): GameState {
   return { ...state, log: [...state.log.slice(-7), line] };
 }
 
-function clamp(v: number, lo: number, hi: number): number {
+export function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
+}
+
+/** Draw power from how long the finger was held: 0 → 1 over DRAW_MS. */
+export function powerFromHold(heldMs: number, drawMs = DRAW_MS): number {
+  return clamp(heldMs / drawMs, 0, 1);
+}
+
+/** Clamp an aim point to the reachable plane. */
+export function clampAim(x: number, y: number): { x: number; y: number } {
+  return { x: clamp(x, AIM_MIN_X, AIM_MAX_X), y: clamp(y, AIM_MIN_Y, AIM_MAX_Y) };
 }
 
 /** Live centre height of the (possibly moving) target at time t (ms). */
@@ -97,21 +126,21 @@ export function targetYAt(target: Target, t: number): number {
 
 export function makeRound(level: number, rng: Rng = Math.random): { wind: number; target: Target } {
   const maxWind = [0, 0.15, 0.3, 0.45][level] ?? 0.45;
-  const radius = [0, 8, 6, 4.5][level] ?? 4.5;
-  const cx = [0, 60, 75, 85][level] ?? 85;
-  const cy = 20 + rng() * 14;
+  const radius = [0, 6, 5, 4][level] ?? 4;
+  const z = [0, 30, 45, 60][level] ?? 60;
   const target: Target = {
-    cx,
-    cy,
+    cx: (rng() - 0.5) * 6, // roughly straight ahead, a touch of variety
+    cy: 13 + rng() * 6,
     radius,
+    z,
     stand: rng() < 0.5 ? 'tree' : 'snowman',
-    moving: level >= 3 ? { amplitude: 3 + rng() * 3, periodMs: 4000 + rng() * 2000 } : undefined,
+    moving: level >= 3 ? { amplitude: 1.2 + rng() * 0.8, periodMs: 4200 + rng() * 1800 } : undefined,
   };
   return { wind: (rng() * 2 - 1) * maxWind, target };
 }
 
-export function createGame(): GameState {
-  const r = makeRound(1, rng0);
+export function createGame(rng: Rng = Math.random): GameState {
+  const r = makeRound(1, rng);
   return {
     phase: 'playing',
     level: 1,
@@ -119,48 +148,21 @@ export function createGame(): GameState {
     arrowsLeft: ARROWS_PER_ROUND,
     wind: r.wind,
     target: r.target,
-    aim: { x: 30, y: 24 },
+    aim: { x: r.target.cx, y: r.target.cy },
     bullseyeStreak: 0,
     shots: [],
-    log: ['Snow falls on the silent range. Press to aim, pull to draw…'],
+    log: ['The range waits under the falling snow. Press to aim, hold to draw, let go to loose.'],
   };
 }
 
-/** Deterministic rng for `createGame` (stable first round in tests/UI). */
-function rng0(): number {
-  return 0.5;
-}
-
 // ---------------------------------------------------------------------------
-// Touch mapping
+// Aim
 // ---------------------------------------------------------------------------
 
-/** Press point = aim point; drag distance = power (0..1). Pure. */
-export function aimFromDrag(
-  startX: number,
-  startY: number,
-  curX: number,
-  curY: number,
-  maxPull = MAX_PULL,
-): { aimX: number; aimY: number; power: number } {
-  const dist = Math.hypot(curX - startX, curY - startY);
-  return {
-    aimX: startX,
-    aimY: startY,
-    power: clamp(dist / maxPull, 0, 1),
-  };
-}
-
-/** Keyboard fallback (desktop testing): nudge the aim 1 unit. */
+/** Keyboard fallback (desktop testing): nudge the aim 0.5 world units. */
 export function nudgeAim(state: GameState, dx: number, dy: number): GameState {
   if (state.phase !== 'playing') return state;
-  return {
-    ...state,
-    aim: {
-      x: clamp(state.aim.x + dx, 0, BOARD_W),
-      y: clamp(state.aim.y + dy, 0, BOARD_H),
-    },
-  };
+  return { ...state, aim: clampAim(state.aim.x + dx, state.aim.y + dy) };
 }
 
 // ---------------------------------------------------------------------------
@@ -175,9 +177,10 @@ export function ringFor(dist: number, radius: number): 10 | 8 | 6 | 4 | 0 {
 }
 
 /**
- * Fire an arrow: resolves the impact, awards points (ring × combo multiplier
- * + wind bonus), and advances the round. `now` is the release time in ms —
- * the moving target is evaluated at impact time (now + FLIGHT_MS).
+ * Fire an arrow: resolves the impact on the target plane, awards points
+ * (ring × combo multiplier + wind bonus), and advances the round. `now` is
+ * the release time in ms — the moving target is evaluated at impact time
+ * (now + FLIGHT_MS).
  */
 export function fireArrow(
   state: GameState,
@@ -185,14 +188,14 @@ export function fireArrow(
   now = 0,
   rng: Rng = Math.random,
 ): GameState {
-  if (state.phase !== 'playing' || power <= 0.02) return state;
+  if (state.phase !== 'playing' || power <= MIN_POWER) return state;
 
   const gust = state.wind * (0.6 + rng() * 0.8);
-  // More power = less time in the air = less drift.
-  const drift = (gust * 22) / Math.max(power, 0.25);
-  // A steady finger: small fixed scatter.
-  const jx = (rng() * 2 - 1) * 0.6;
-  const jy = (rng() * 2 - 1) * 0.6;
+  // A rushed, weak draw spends longer in the air → the wind has more say.
+  const drift = (gust * 8) / Math.max(power, 0.3);
+  // A steady finger: small fixed scatter on the plane.
+  const jx = (rng() * 2 - 1) * 0.35;
+  const jy = (rng() * 2 - 1) * 0.35;
 
   const impactX = state.aim.x + drift + jx;
   const impactY = state.aim.y + jy;
@@ -203,7 +206,7 @@ export function fireArrow(
   const multiplier = Math.min(1 + COMBO_STEP * state.bullseyeStreak, COMBO_CAP);
   const upwindOffset = (state.target.cx - state.aim.x) * Math.sign(gust || 1);
   const windBonus =
-    ring >= 6 && Math.abs(gust) > 0.1 && upwindOffset > 1 ? WIND_BONUS : 0;
+    ring >= 6 && Math.abs(gust) > 0.1 && upwindOffset > 0.8 ? WIND_BONUS : 0;
   const points = Math.round(ring * multiplier) + windBonus;
 
   const shot: ShotResult = {
@@ -248,10 +251,7 @@ export function fireArrow(
 }
 
 /** Continue from the level-clear celebration into the next level. */
-export function startNextLevel(
-  state: GameState,
-  rng: Rng = Math.random,
-): GameState {
+export function startNextLevel(state: GameState, rng: Rng = Math.random): GameState {
   if (state.phase !== 'levelClear') return state;
   const round = makeRound(state.level + 1, rng);
   return pushLog(
@@ -262,9 +262,11 @@ export function startNextLevel(
       arrowsLeft: ARROWS_PER_ROUND,
       wind: round.wind,
       target: round.target,
-      aim: { x: 30, y: 24 },
+      aim: { x: round.target.cx, y: round.target.cy },
     },
-    `Level ${state.level + 1}: the wind ${round.wind > 0 ? 'blows right' : round.wind < 0 ? 'blows left' : 'is still'} — ${Math.abs(round.wind).toFixed(2)}.`,
+    `Level ${state.level + 1}: farther down the range. Wind ${
+      round.wind > 0 ? 'blows right' : round.wind < 0 ? 'blows left' : 'is still'
+    } — ${Math.abs(round.wind).toFixed(2)}.`,
   );
 }
 

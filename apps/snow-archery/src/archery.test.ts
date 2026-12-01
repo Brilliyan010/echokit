@@ -1,69 +1,104 @@
 import { describe, expect, it } from 'vitest';
 import {
   ARROWS_PER_ROUND,
+  AIM_MAX_X,
+  AIM_MAX_Y,
+  EYE_Y,
+  MIN_POWER,
   WIND_BONUS,
-  aimFromDrag,
+  clampAim,
   createGame,
   fireArrow,
   nudgeAim,
+  powerFromHold,
   ringFor,
   startNextLevel,
   targetYAt,
   windLabel,
   type GameState,
 } from './archery';
+import { makeView, project, screenToPlane } from './scene3d';
 
-const rng0 = () => 0; // gust = 0.6·wind, jitter = −0.6 on both axes
-const rng1 = () => 1; // gust = 1.4·wind, jitter = +0.6 on both axes
+const rng0 = () => 0; // gust = 0.6·wind, scatter = −0.35 on both axes
+const rng1 = () => 1; // gust = 1.4·wind, scatter = +0.35 on both axes
 
-/** A calm range with a big, known target for geometry tests. */
+/** A calm range with a big, known target (front view, plane at z = 30). */
 function base(over: Partial<GameState> = {}): GameState {
   const g = createGame();
   return {
     ...g,
     wind: 0,
-    target: { cx: 60, cy: 27, radius: 8, stand: 'tree' },
-    aim: { x: 60, y: 27 },
+    target: { cx: 0, cy: 15, radius: 6, z: 30, stand: 'tree' },
+    aim: { x: 0, y: 15 },
     ...over,
   };
 }
 
-describe('touch drag mapping', () => {
-  it('press point is the aim; no drag is no power', () => {
-    const m = aimFromDrag(30, 20, 30, 20);
-    expect(m.aimX).toBe(30);
-    expect(m.aimY).toBe(20);
-    expect(m.power).toBe(0);
+describe('front-view control mapping', () => {
+  it('draw power ramps with hold time, capped at 1', () => {
+    expect(powerFromHold(0)).toBe(0);
+    expect(powerFromHold(400)).toBeCloseTo(0.5);
+    expect(powerFromHold(800)).toBe(1);
+    expect(powerFromHold(5000)).toBe(1);
   });
 
-  it('drag distance maps linearly to power, capped at 1', () => {
-    expect(aimFromDrag(10, 10, 10, 30).power).toBeCloseTo(0.5); // 20 units
-    expect(aimFromDrag(10, 10, 50, 10).power).toBe(1); // 40 units
-    expect(aimFromDrag(10, 10, 90, 10).power).toBe(1); // capped
+  it('aims are clamped to the reachable plane', () => {
+    expect(clampAim(99, 99)).toEqual({ x: AIM_MAX_X, y: AIM_MAX_Y });
+    expect(clampAim(-99, -5)).toEqual({ x: -30, y: 1 });
+    expect(clampAim(3, 17)).toEqual({ x: 3, y: 17 });
   });
 
-  it('a negligible drag does not fire', () => {
-    const g = fireArrow(base(), 0.01, 0, rng0);
+  it('a release without a real draw does not fire', () => {
+    const g = fireArrow(base(), MIN_POWER - 0.01, 0, rng0);
     expect(g.shots).toHaveLength(0);
     expect(g.arrowsLeft).toBe(ARROWS_PER_ROUND);
   });
 
-  it('arrow keys nudge the aim, clamped to the board', () => {
-    let g = base({ aim: { x: 50, y: 30 } });
-    g = nudgeAim(g, 1, 1);
-    expect(g.aim).toEqual({ x: 51, y: 31 });
-    g = nudgeAim(g, -100, 100);
-    expect(g.aim).toEqual({ x: 0, y: 60 });
+  it('arrow keys nudge the aim in plane units, clamped', () => {
+    let g = base({ aim: { x: 0, y: 15 } });
+    g = nudgeAim(g, 0.5, 0.5);
+    expect(g.aim).toEqual({ x: 0.5, y: 15.5 });
+    g = nudgeAim(g, 100, 100);
+    expect(g.aim).toEqual({ x: AIM_MAX_X, y: AIM_MAX_Y });
+  });
+});
+
+describe('perspective projection', () => {
+  it('a farther target renders smaller, perspective-correct', () => {
+    const v = makeView(400, 300, 0);
+    const near = project(v, 0, 15, 30);
+    const far = project(v, 0, 15, 60);
+    expect(far.s).toBeCloseTo(near.s / 2); // scale = f/z halves with 2× distance
+    // lateral offset likewise compresses
+    const a = project(v, 6, 15, 30);
+    const b = project(v, 6, 15, 60);
+    expect(a.sx - v.w / 2).toBeCloseTo(2 * (b.sx - v.w / 2));
+  });
+
+  it('screenToPlane inverts project at the target depth', () => {
+    const v = makeView(400, 300, 0);
+    const zT = 45;
+    const p = project(v, 3, 17, zT);
+    const back = screenToPlane(v, zT, p.sx, p.sy);
+    expect(back.x).toBeCloseTo(3, 6);
+    expect(back.y).toBeCloseTo(17, 6);
+  });
+
+  it('eye-height points project onto the horizon regardless of depth', () => {
+    const v = makeView(400, 300, 0);
+    for (const z of [10, 30, 60]) {
+      expect(project(v, 4, EYE_Y, z).sy).toBeCloseTo(v.horizonY, 6);
+    }
   });
 });
 
 describe('ring scoring', () => {
-  it('rings by distance from the target centre', () => {
-    expect(ringFor(1, 8)).toBe(10);
-    expect(ringFor(2, 8)).toBe(8);
-    expect(ringFor(5, 8)).toBe(6);
-    expect(ringFor(7, 8)).toBe(4);
-    expect(ringFor(9, 8)).toBe(0);
+  it('rings by radial distance from the target centre', () => {
+    expect(ringFor(1, 6)).toBe(10);
+    expect(ringFor(2.5, 6)).toBe(8);
+    expect(ringFor(4, 6)).toBe(6);
+    expect(ringFor(5.5, 6)).toBe(4);
+    expect(ringFor(6.5, 6)).toBe(0);
   });
 
   it('a dead-centre aim on a calm range is a bullseye', () => {
@@ -72,20 +107,20 @@ describe('ring scoring', () => {
     expect(g.score).toBe(10);
   });
 
-  it('an aim off to the side scores the outer ring', () => {
-    // 2.5 units right of centre; jitter −0.6 → 1.9 off centre → ring 8.
-    const g = fireArrow(base({ aim: { x: 62.5, y: 27 } }), 1, 0, rng0);
+  it('an aim off to the side scores the 8 ring', () => {
+    // 2.2 right of centre; scatter −0.35 → ~1.9 off centre → ring 8.
+    const g = fireArrow(base({ aim: { x: 2.2, y: 15 } }), 1, 0, rng0);
     expect(g.shots[0].ring).toBe(8);
   });
 
   it('an aim far off the target misses for 0', () => {
-    const g = fireArrow(base({ aim: { x: 80, y: 27 } }), 1, 0, rng0);
+    const g = fireArrow(base({ aim: { x: 12, y: 15 } }), 1, 0, rng0);
     expect(g.shots[0].ring).toBe(0);
     expect(g.score).toBe(0);
   });
 });
 
-describe('wind drift', () => {
+describe('wind drift on the plane', () => {
   it('a right wind pushes the impact right of the aim', () => {
     const g = fireArrow(base({ wind: 0.3 }), 1, 0, rng0);
     expect(g.shots[0].impactX).toBeGreaterThan(g.shots[0].aimX);
@@ -96,29 +131,29 @@ describe('wind drift', () => {
     expect(g.shots[0].impactX).toBeLessThan(g.shots[0].aimX);
   });
 
-  it('a weaker draw drifts more than a full-power arrow', () => {
+  it('a rushed, weak draw drifts more than a full-power arrow', () => {
     const strong = fireArrow(base({ wind: 0.3 }), 1, 0, rng0).shots[0];
     const weak = fireArrow(base({ wind: 0.3 }), 0.3, 0, rng0).shots[0];
-    const driftStrong = Math.abs(strong.impactX - strong.aimX);
-    const driftWeak = Math.abs(weak.impactX - weak.aimX);
-    expect(driftWeak).toBeGreaterThan(driftStrong);
+    expect(Math.abs(weak.impactX - weak.aimX)).toBeGreaterThan(
+      Math.abs(strong.impactX - strong.aimX),
+    );
   });
 
   it('aiming upwind into a real gust earns the wind-compensation bonus', () => {
-    // Wind 0.3 → gust 0.18. Aim 4 units upwind (x = 56) of centre 60:
-    // drift 3.96 + jitter −0.6 → 1.64 off centre → bullseye, bonus applies.
-    const g = fireArrow(base({ wind: 0.3, aim: { x: 56, y: 27 } }), 1, 0, rng0);
+    // Wind 0.3 → gust 0.18, drift 1.44 at full power. Aim 2 upwind (x = −2):
+    // impact −0.91 → ~0.97 off centre → bullseye, bonus applies.
+    const g = fireArrow(base({ wind: 0.3, aim: { x: -2, y: 15 } }), 1, 0, rng0);
     expect(g.shots[0].windBonus).toBe(WIND_BONUS);
     expect(g.score).toBe(10 + WIND_BONUS);
   });
 
   it('aiming downwind earns no wind bonus', () => {
-    const g = fireArrow(base({ wind: 0.3, aim: { x: 64, y: 27 } }), 1, 0, rng0);
+    const g = fireArrow(base({ wind: 0.3, aim: { x: 2, y: 15 } }), 1, 0, rng0);
     expect(g.shots[0].windBonus).toBe(0);
   });
 
   it('no bonus on a calm range', () => {
-    const g = fireArrow(base({ aim: { x: 56, y: 27 } }), 1, 0, rng0);
+    const g = fireArrow(base({ aim: { x: -2, y: 15 } }), 1, 0, rng0);
     expect(g.shots[0].windBonus).toBe(0);
   });
 });
@@ -141,30 +176,31 @@ describe('combo multiplier', () => {
   it('a miss resets the streak, a bullseye extends it', () => {
     const hit = fireArrow(base({ bullseyeStreak: 3 }), 1, 0, rng0);
     expect(hit.bullseyeStreak).toBe(4);
-    const miss = fireArrow(base({ aim: { x: 80, y: 27 }, bullseyeStreak: 3 }), 1, 0, rng0);
+    const miss = fireArrow(base({ aim: { x: 12, y: 15 }, bullseyeStreak: 3 }), 1, 0, rng0);
     expect(miss.bullseyeStreak).toBe(0);
-    expect(miss.shots[0].multiplier).toBeCloseTo(1.75); // multiplier uses the streak BEFORE the shot
+    expect(miss.shots[0].multiplier).toBeCloseTo(1.75); // uses the streak BEFORE the shot
   });
 });
 
-describe('moving targets', () => {
+describe('moving targets (level 3)', () => {
   it('oscillates around the base height with the period', () => {
-    const t = { cx: 60, cy: 27, radius: 5, stand: 'tree' as const, moving: { amplitude: 5, periodMs: 4000 } };
-    expect(targetYAt(t, 0)).toBeCloseTo(27);
-    expect(targetYAt(t, 1000)).toBeCloseTo(32);
-    expect(targetYAt(t, 2000)).toBeCloseTo(27);
-    expect(targetYAt(t, 3000)).toBeCloseTo(22);
+    const t = { cx: 0, cy: 15, radius: 4, z: 60, stand: 'tree' as const, moving: { amplitude: 1.5, periodMs: 4000 } };
+    expect(targetYAt(t, 0)).toBeCloseTo(15);
+    expect(targetYAt(t, 1000)).toBeCloseTo(16.5);
+    expect(targetYAt(t, 2000)).toBeCloseTo(15);
+    expect(targetYAt(t, 3000)).toBeCloseTo(13.5);
   });
 
   it('the impact is scored against where the target will be at impact time', () => {
-    const moving = { cx: 60, cy: 27, radius: 8, stand: 'tree' as const, moving: { amplitude: 5, periodMs: 4000 } };
-    // Aim y 28, jitter −0.6 → impact y ≈ 27.4.
-    // Fire at t=1500 → impact t=1950 → target y ≈ 27.39 → bullseye.
-    const good = fireArrow(base({ target: moving, aim: { x: 60, y: 28 } }), 1, 1500, rng0);
+    const moving = { cx: 0, cy: 15, radius: 6, z: 60, stand: 'tree' as const, moving: { amplitude: 1.5, periodMs: 4000 } };
+    // Aim y 16, scatter −0.35 → impact y 15.65.
+    // Release t=0 → impact t=600 → target y ≈ 16.21 → 0.56 off → bullseye.
+    const good = fireArrow(base({ target: moving, aim: { x: 0, y: 16 } }), 1, 0, rng0);
     expect(good.shots[0].ring).toBe(10);
-    // Fire at t=1000 → impact t=1450 → target y ≈ 30.79 → 4.4 off → ring 6.
-    const late = fireArrow(base({ target: moving, aim: { x: 60, y: 27 } }), 1, 1000, rng0);
-    expect(late.shots[0].ring).toBe(6);
+    // Release t=1000 → impact t=1600 → target y ≈ 15.88; aim y 15 → impact y
+    // 14.65 → 1.23 off → 8 ring (the target has moved up past the arrow).
+    const late = fireArrow(base({ target: moving, aim: { x: 0, y: 15 } }), 1, 1000, rng0);
+    expect(late.shots[0].ring).toBe(8);
   });
 });
 
@@ -179,20 +215,23 @@ describe('rounds and win/lose', () => {
     expect(g.arrowsLeft).toBe(0);
   });
 
-  it('startNextLevel rolls the next, harder round', () => {
+  it('startNextLevel rolls the next, farther and smaller round', () => {
     let g = base();
     for (let i = 0; i < 3; i++) g = fireArrow(g, 1, i * 100, rng0);
     const next = startNextLevel(g, () => 0.5);
     expect(next.phase).toBe('playing');
     expect(next.level).toBe(2);
     expect(next.arrowsLeft).toBe(ARROWS_PER_ROUND);
+    expect(next.target.radius).toBe(5);
+    expect(next.target.z).toBe(45);
+    expect(next.target.moving).toBeUndefined();
   });
 
   it('finishing level 3 at/above 90 wins, below loses', () => {
     const atEdge = base({ level: 3, arrowsLeft: 1, score: 80, bullseyeStreak: 0 });
     expect(fireArrow(atEdge, 1, 0, rng0).phase).toBe('won'); // 80 + 10 = 90
 
-    const below = base({ level: 3, arrowsLeft: 1, score: 80, aim: { x: 80, y: 27 } });
+    const below = base({ level: 3, arrowsLeft: 1, score: 80, aim: { x: 12, y: 15 } });
     expect(fireArrow(below, 1, 0, rng0).phase).toBe('lost'); // 80 + 0 = 80
   });
 

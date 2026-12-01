@@ -1,36 +1,41 @@
 /**
- * Snow Archery — a touch-only archery game in a snowy night forest.
- * Third EchoKit demo app, by the entrant's decision fully touch-driven:
- * no microphone, no voice events, no calibration. A phone with no mic
- * is the primary device. (Scream House and Hush remain the voice demos.)
- *
- * Controls: press to aim, pull away to draw power, release to fire.
- * Desktop testing fallback: arrow keys nudge the aim, hold Space to draw.
+ * Snow Archery — front-view 3D archery (perspective-projected canvas).
+ * Touch-only by design: no microphone, no voice events, no calibration.
+ * The player faces the target down a snowy range; the finger IS the aim
+ * (perspective-correct on the target plane), holding draws the bow,
+ * releasing looses the arrow. Desktop testing fallback: arrow keys aim,
+ * hold Space to draw.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ARROWS_PER_ROUND,
-  BOARD_H,
-  BOARD_W,
   FLIGHT_MS,
   LEVELS,
-  MAX_PULL,
+  MIN_POWER,
   WIN_SCORE,
-  aimFromDrag,
+  clampAim,
   createGame,
   fireArrow,
   nudgeAim,
   pause,
+  powerFromHold,
   resume,
   startNextLevel,
   targetYAt,
   windLabel,
   type GameState,
-  type ShotResult,
 } from './archery';
+import {
+  createScene,
+  drawScene,
+  makeView,
+  screenToPlane,
+  spawnShotFx,
+  type Fx,
+  type View,
+} from './scene3d';
 
 const BEST_KEY = 'snow-archery:best';
-const BOW = { x: 12, y: 8 }; // where arrows fly from (board units)
 
 function loadBest(): number {
   try {
@@ -48,48 +53,27 @@ function saveBest(v: number): void {
   }
 }
 
-interface Fx {
-  id: number;
-  kind: 'popup' | 'particle';
-  x: number;
-  y: number;
-  text?: string;
-  dx?: number;
-  dy?: number;
-  big?: boolean;
-}
-
-let fxId = 1;
-
-/** board units (x right, y up) → percentage CSS position on the stage */
-function pos(x: number, y: number): { left: string; top: string } {
-  return { left: `${(x / BOARD_W) * 100}%`, top: `${(1 - y / BOARD_H) * 100}%` };
-}
-
-function projectile(from: { x: number; y: number }, to: { x: number; y: number }, t: number) {
-  const x = from.x + (to.x - from.x) * t;
-  const y = from.y + (to.y - from.y) * t + Math.sin(t * Math.PI) * 6; // slight arc
-  return { x, y };
+interface DragState {
+  t0: number;
+  aimX: number;
+  aimY: number;
 }
 
 export default function App() {
   const [game, setGame] = useState<GameState>(() => ({ ...createGame(), phase: 'menu' }));
   const [best, setBest] = useState<number>(loadBest);
-  const [drag, setDrag] = useState<{ aimX: number; aimY: number; power: number } | null>(null);
-  const [charge, setCharge] = useState<number | null>(null); // keyboard draw
-  const [flight, setFlight] = useState<{ shot: ShotResult; t0: number } | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [fx, setFx] = useState<Fx[]>([]);
   const [shakeKey, setShakeKey] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  const stageRef = useRef<HTMLDivElement | null>(null);
 
-  // Live clock for the moving level-3 target + reticle drift.
-  useEffect(() => {
-    if (game.phase !== 'playing') return;
-    const timer = setInterval(() => setNow(Date.now()), 50);
-    return () => clearInterval(timer);
-  }, [game.phase]);
+  const gameRef = useRef(game);
+  gameRef.current = game;
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sceneRef = useRef(createScene());
+  const dragRef = useRef<DragState | null>(null);
+  const spaceT0Ref = useRef<number | null>(null);
+  const flightRef = useRef<{ shotIdx: number; t0: number } | null>(null);
+  const fxRef = useRef<Fx[]>([]);
+  const viewRef = useRef<View>(makeView(300, 200));
+  const lastTRef = useRef<number>(performance.now());
 
   // Persist the best score when a run ends.
   useEffect(() => {
@@ -102,111 +86,168 @@ export default function App() {
     }
   }, [game.phase, game.score]);
 
-  const spawnFx = useCallback((shot: ShotResult) => {
-    const burst: Fx[] = [];
-    const big = shot.ring === 10;
-    burst.push({ id: fxId++, kind: 'popup', x: shot.impactX, y: shot.impactY, text: shot.points > 0 ? `+${shot.points}` : 'MISS', big });
-    if (shot.ring === 10) burst.push({ id: fxId++, kind: 'popup', x: shot.impactX, y: shot.impactY + 6, text: 'BULLSEYE!' });
-    if (shot.windBonus) burst.push({ id: fxId++, kind: 'popup', x: shot.impactX, y: shot.impactY - 6, text: 'wind read +25' });
-    const n = big ? 14 : 8;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + Math.random() * 0.5;
-      const r = (big ? 10 : 6) + Math.random() * 4;
-      burst.push({ id: fxId++, kind: 'particle', x: shot.impactX, y: shot.impactY, dx: Math.cos(a) * r, dy: Math.sin(a) * r, big });
-    }
-    setFx((f) => [...f, ...burst]);
-    if (shot.ring > 0) setShakeKey((k) => k + 1);
-    const ids = burst.map((b) => b.id);
-    window.setTimeout(() => setFx((f) => f.filter((p) => !ids.includes(p.id))), 1000);
+  const fire = useCallback((aimX: number, aimY: number, power: number) => {
+    const g = gameRef.current;
+    if (g.phase !== 'playing' || power <= MIN_POWER) return;
+    const now = performance.now();
+    const next = fireArrow({ ...g, aim: { x: aimX, y: aimY } }, power, now);
+    if (next === g) return;
+    setGame(next);
+    flightRef.current = { shotIdx: next.shots.length - 1, t0: now };
   }, []);
 
-  // Arrow flight animation (rAF), then hit feedback.
+  // Resize handling: canvas backing store tracks the element (DPR-aware).
   useEffect(() => {
-    if (!flight) return;
-    let raf = 0;
-    const step = () => {
-      const p = Math.min(1, (Date.now() - flight.t0) / FLIGHT_MS);
-      setProgress(p);
-      if (p < 1) raf = requestAnimationFrame(step);
-      else {
-        spawnFx(flight.shot);
-        setFlight(null);
-      }
+    const canvas = canvasRef.current!;
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      viewRef.current = makeView(canvas.width, canvas.height);
     };
-    raf = requestAnimationFrame(step);
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
+
+  // The render loop — one rAF, everything visual happens on the canvas.
+  useEffect(() => {
+    let raf = 0;
+    const loop = () => {
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - lastTRef.current) / 1000);
+      lastTRef.current = now;
+
+      const g = gameRef.current;
+      const playing = g.phase === 'playing';
+      const flight = flightRef.current;
+      let progress = 0;
+      if (flight) {
+        progress = Math.min(1, (now - flight.t0) / FLIGHT_MS);
+        if (progress >= 1) {
+          const shot = g.shots[flight.shotIdx];
+          if (shot) {
+            fxRef.current.push(...spawnShotFx(shot));
+            if (shot.ring > 0) setShakeKey((k) => k + 1);
+          }
+          flightRef.current = null;
+          progress = 1;
+        }
+      }
+
+      // fx aging
+      if (fxRef.current.length) {
+        for (const f of fxRef.current) f.age += dt;
+        fxRef.current = fxRef.current.filter((f) => f.age < 1.0);
+      }
+
+      const drag = dragRef.current;
+      const power = drag
+        ? powerFromHold(now - drag.t0)
+        : spaceT0Ref.current !== null
+          ? powerFromHold(now - spaceT0Ref.current)
+          : 0;
+      const aim =
+        playing && drag
+          ? { x: drag.aimX, y: drag.aimY }
+          : playing
+            ? g.aim
+            : null;
+
+      const tDisp = flight ? flight.t0 + FLIGHT_MS * progress : now;
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (ctx) {
+        drawScene(ctx, sceneRef.current, viewRef.current, {
+          t: now / 1000,
+          dt,
+          target: g.target,
+          targetY: targetYAt(g.target, tDisp),
+          aim,
+          power: playing ? power : 0,
+          wind: g.wind,
+          shots: flight ? g.shots.slice(0, -1) : g.shots,
+          flight:
+            flight && g.shots[flight.shotIdx]
+              ? { shot: g.shots[flight.shotIdx], t: progress }
+              : null,
+          fx: fxRef.current,
+          playing,
+        });
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [flight, spawnFx]);
+  }, []);
 
-  /** Fire with the game's current aim (keyboard space release). */
-  const fire = useCallback(
-    (power: number) => {
-      if (flight || game.phase !== 'playing' || power <= 0.02) return;
-      const next = fireArrow(game, power, Date.now());
-      if (next === game) return;
-      setGame(next);
-      setFlight({ shot: next.shots[next.shots.length - 1], t0: Date.now() });
-    },
-    [flight, game],
-  );
-
-  // ---- Touch: press = aim, pull = draw, release = fire -------------------
-  const boardFromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = stageRef.current!.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * BOARD_W;
-    const y = (1 - (e.clientY - rect.top) / rect.height) * BOARD_H;
-    return { x: Math.max(0, Math.min(BOARD_W, x)), y: Math.max(0, Math.min(BOARD_H, y)) };
+  // ---- Touch: press = aim under finger, hold = draw, release = fire ------
+  const planeFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const v = viewRef.current;
+    // view is in canvas backing pixels; scale client → backing
+    const sx = ((e.clientX - rect.left) / rect.width) * v.w;
+    const sy = ((e.clientY - rect.top) / rect.height) * v.h;
+    return clampAim(
+      screenToPlane(v, gameRef.current.target.z, sx, sy).x,
+      screenToPlane(v, gameRef.current.target.z, sx, sy).y,
+    );
   };
 
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (game.phase !== 'playing' || flight) return;
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (gameRef.current.phase !== 'playing' || flightRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const p = boardFromEvent(e);
-    setDrag({ aimX: p.x, aimY: p.y, power: 0 });
+    const p = planeFromEvent(e);
+    dragRef.current = { t0: performance.now(), aimX: p.x, aimY: p.y };
   };
 
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
     if (!drag) return;
-    const p = boardFromEvent(e);
-    const m = aimFromDrag(drag.aimX, drag.aimY, p.x, p.y, MAX_PULL);
-    setDrag({ aimX: m.aimX, aimY: m.aimY, power: m.power });
+    const p = planeFromEvent(e);
+    drag.aimX = p.x;
+    drag.aimY = p.y;
   };
 
   const onPointerUp = () => {
+    const drag = dragRef.current;
+    dragRef.current = null;
     if (!drag) return;
-    const { aimX, aimY, power } = drag;
-    setDrag(null);
-    if (game.phase !== 'playing' || flight) return;
-    if (power > 0.02) {
-      const next = fireArrow({ ...game, aim: { x: aimX, y: aimY } }, power, Date.now());
-      if (next === game) return;
-      setGame(next);
-      setFlight({ shot: next.shots[next.shots.length - 1], t0: Date.now() });
-    } else {
+    const g = gameRef.current;
+    if (g.phase !== 'playing' || flightRef.current) return;
+    const power = powerFromHold(performance.now() - drag.t0);
+    if (power > MIN_POWER) fire(drag.aimX, drag.aimY, power);
+    else {
       // A tap just re-aims — no shot.
-      setGame({ ...game, aim: { x: aimX, y: aimY } });
+      setGame((s) => ({ ...s, aim: { x: drag.aimX, y: drag.aimY } }));
     }
   };
 
   // ---- Keyboard fallback (desktop testing; secondary to touch) ----------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (game.phase !== 'playing') return;
+      const g = gameRef.current;
+      if (g.phase !== 'playing') return;
       const k = e.key;
-      if (k === 'ArrowLeft') setGame((g) => nudgeAim(g, -1, 0));
-      else if (k === 'ArrowRight') setGame((g) => nudgeAim(g, 1, 0));
-      else if (k === 'ArrowUp') setGame((g) => nudgeAim(g, 0, 1));
-      else if (k === 'ArrowDown') setGame((g) => nudgeAim(g, 0, -1));
+      if (k === 'ArrowLeft') setGame((s) => nudgeAim(s, -0.5, 0));
+      else if (k === 'ArrowRight') setGame((s) => nudgeAim(s, 0.5, 0));
+      else if (k === 'ArrowUp') setGame((s) => nudgeAim(s, 0, 0.5));
+      else if (k === 'ArrowDown') setGame((s) => nudgeAim(s, 0, -0.5));
       else if (k === ' ') {
         e.preventDefault();
-        if (!e.repeat && charge === null) setCharge(0);
+        if (!e.repeat && spaceT0Ref.current === null) spaceT0Ref.current = performance.now();
       } else return;
       e.preventDefault();
     };
     const onUp = (e: KeyboardEvent) => {
-      if (e.key !== ' ' || charge === null) return;
-      const power = charge;
-      setCharge(null);
-      fire(power);
+      if (e.key !== ' ' || spaceT0Ref.current === null) return;
+      const t0 = spaceT0Ref.current;
+      spaceT0Ref.current = null;
+      const g = gameRef.current;
+      const power = powerFromHold(performance.now() - t0);
+      if (g.phase === 'playing') fire(g.aim.x, g.aim.y, power);
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onUp);
@@ -214,59 +255,39 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onUp);
     };
-  }, [game.phase, charge, fire]);
-
-  // Space ramps the draw like a finger pull.
-  useEffect(() => {
-    if (charge === null) return;
-    const timer = setInterval(() => setCharge((c) => (c === null ? null : Math.min(1, c + 0.05))), 40);
-    return () => clearInterval(timer);
-  }, [charge === null]);
-
-  // Snowflakes, generated once.
-  const snow = useMemo(() => {
-    const mk = (n: number, big: boolean) =>
-      Array.from({ length: n }, (_, i) => ({
-        id: i + (big ? 1000 : 0),
-        left: Math.random() * 100,
-        size: big ? 4 + Math.random() * 4 : 1.5 + Math.random() * 2,
-        dur: (big ? 4 : 7) + Math.random() * (big ? 3 : 6),
-        delay: -Math.random() * 10,
-        opacity: big ? 0.85 : 0.35 + Math.random() * 0.4,
-        big,
-      }));
-    return [...mk(60, false), ...mk(20, true)];
-  }, []);
-
-  const targetY = targetYAt(game.target, flight ? flight.t0 + FLIGHT_MS : now);
-  const aim = drag ? { x: drag.aimX, y: drag.aimY } : game.aim;
-  const power = drag ? drag.power : charge ?? 0;
-  const flightPos = flight
-    ? projectile(BOW, { x: flight.shot.impactX, y: flight.shot.impactY }, progress)
-    : null;
+  }, [fire]);
 
   const startRun = () => {
-    setFlight(null);
-    setFx([]);
+    flightRef.current = null;
+    fxRef.current = [];
+    dragRef.current = null;
+    spaceT0Ref.current = null;
+    sceneRef.current = createScene();
     setGame(createGame());
-    setNow(Date.now());
   };
+
+  const phase = game.phase;
+  const combo = game.bullseyeStreak > 0;
 
   return (
     <div className="app">
       <header>
         <h1>🏹 Snow Archery</h1>
-        <p className="tagline">A snowy-night archery range you play with your fingers.</p>
+        <p className="tagline">A snowy range you face head-on — real depth, one finger.</p>
       </header>
 
       <div className="hud">
         <span>Score <b>{game.score}</b></span>
-        <span>Level <b>{game.phase === 'menu' ? 1 : game.level}/{LEVELS}</b></span>
-        <span>Arrows <b>{'🏹'.repeat(game.phase === 'menu' ? ARROWS_PER_ROUND : game.arrowsLeft) || '—'}</b></span>
+        <span>Level <b>{phase === 'menu' ? 1 : game.level}/{LEVELS}</b></span>
+        <span>Arrows <b>{'🏹'.repeat(phase === 'menu' ? ARROWS_PER_ROUND : game.arrowsLeft) || '—'}</b></span>
         <span>Wind <b>{windLabel(game.wind)}</b></span>
-        {game.bullseyeStreak > 0 && <span className="combo">combo ×{(1 + 0.25 * Math.min(game.bullseyeStreak, 4)).toFixed(2).replace(/\.?0+$/, '')}</span>}
+        {combo && (
+          <span className="combo">
+            combo ×{(1 + 0.25 * Math.min(game.bullseyeStreak, 4)).toFixed(2).replace(/\.?0+$/, '')}
+          </span>
+        )}
         <span className="grow" />
-        {game.phase === 'playing' && (
+        {phase === 'playing' && (
           <>
             <button type="button" className="ghost" onClick={() => setGame(pause)}>⏸</button>
             <button type="button" className="ghost" onClick={startRun}>↻</button>
@@ -274,93 +295,23 @@ export default function App() {
         )}
       </div>
 
-      <div className="power-wrap">
-        <div className="power-track"><div className="power-fill" style={{ width: `${power * 100}%` }} /></div>
-        <span className="power-label">{power > 0.02 ? `draw ${Math.round(power * 100)}%` : 'draw'}</span>
-      </div>
+      <div key={shakeKey} className={`stage ${shakeKey ? 'shake' : ''}`}>
+        <canvas
+          ref={canvasRef}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+        />
 
-      <div
-        key={shakeKey}
-        className={`stage ${shakeKey ? 'shake' : ''}`}
-        ref={stageRef}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        style={{ touchAction: 'none' }}
-      >
-        <div className="sky" />
-        <div className="aurora" />
-        <div className="stars" />
-        <div className="hills hills-back" />
-        <div className="hills hills-front" />
-        <div className="snowfield" />
-        {snow.map((f) => (
-          <span key={f.id} className={f.big ? 'flake flake-big' : 'flake'} style={{ left: `${f.left}%`, width: f.size, height: f.size, opacity: f.opacity, animationDuration: `${f.dur}s`, animationDelay: `${f.delay}s` }} />
-        ))}
-
-        {/* target on its tree / snowman */}
-        <div className="stand" style={pos(game.target.cx, targetY - game.target.radius - 2)}>
-          {game.target.stand === 'tree' ? '🌲' : '⛄'}
-        </div>
-        <div className="target" style={{ ...pos(game.target.cx, targetY), width: `${game.target.radius * 2}%` }}>
-          <div className="ring r1" /><div className="ring r2" /><div className="ring r3" />
-        </div>
-
-        {/* impact markers from earlier arrows */}
-        {game.shots.map((s, i) => {
-          const isFlying = flight && i === game.shots.length - 1;
-          if (isFlying) return null;
-          return <div key={i} className="impact" style={pos(s.impactX, s.impactY)} title={`+${s.points}`}>➤</div>;
-        })}
-
-        {/* in-flight arrow + trail */}
-        {flight && flightPos && (
-          <>
-            <div
-              className="trail"
-              style={{
-                ...pos(BOW.x, BOW.y),
-                width: `${Math.hypot(flightPos.x - BOW.x, (flightPos.y - BOW.y) * (BOARD_H / BOARD_W))}%`,
-                transform: `rotate(${(Math.atan2((BOW.y - flightPos.y) * (BOARD_W / BOARD_H), flightPos.x - BOW.x) * 180) / Math.PI}deg)`,
-              }}
-            />
-            <div className="arrow" style={pos(flightPos.x, flightPos.y)}>➤</div>
-          </>
-        )}
-
-        {/* aim reticle */}
-        {game.phase === 'playing' && !flight && (
-          <div className={`reticle ${drag ? 'dragging' : ''}`} style={pos(aim.x, aim.y)}>
-            <span className="cross v" /><span className="cross h" />
-          </div>
-        )}
-
-        {/* the archer */}
-        <div className="archer" style={pos(BOW.x, BOW.y)}>{power > 0.5 ? '🏹' : '🧍'}</div>
-
-        {/* hit feedback */}
-        {fx.map((p) =>
-          p.kind === 'popup' ? (
-            <div key={p.id} className={`popup ${p.big ? 'big' : ''}`} style={pos(p.x, p.y)}>{p.text}</div>
-          ) : (
-            <span
-              key={p.id}
-              className={`particle ${p.big ? 'big' : ''}`}
-              style={{ ...pos(p.x, p.y), ['--dx' as string]: `${p.dx}px`, ['--dy' as string]: `-${p.dy}px` }}
-            />
-          ),
-        )}
-
-        {/* screens */}
-        {game.phase === 'menu' && (
+        {phase === 'menu' && (
           <div className="overlay">
             <h2>🏹 Snow Archery</h2>
-            <p>Three rounds in a snowy night forest. Bullseyes, wind, and a combo for steady hands.</p>
+            <p>Three rounds down a snowy 3D range. Bullseyes, wind, and a combo for steady hands.</p>
             <ul className="howto">
-              <li><b>Press</b> where you want the arrow to go — that's your aim.</li>
-              <li><b>Drag away</b> from your finger's start point to draw the bow. A long pull = a fast, wind-proof arrow.</li>
-              <li><b>Let go</b> to fire. A tap just re-aims.</li>
+              <li><b>Press &amp; drag</b> — the crosshair follows your finger on the target.</li>
+              <li><b>Hold</b> to draw the bow (the meter fills); a fast, rushed draw drifts more in the wind.</li>
+              <li><b>Let go</b> to loose the arrow. A quick tap just re-aims.</li>
               <li>Watch the <b>wind</b>: aim upwind of centre and still score to earn a +25 wind-read bonus.</li>
               <li>Consecutive bullseyes build a <b>combo</b> up to ×2. Score {WIN_SCORE}+ to win.</li>
             </ul>
@@ -369,29 +320,30 @@ export default function App() {
             <p className="hint">Desktop testing: arrow keys aim, hold Space to draw, release Space to fire.</p>
           </div>
         )}
-        {game.phase === 'levelClear' && (
+        {phase === 'levelClear' && (
           <div className="overlay">
             <h2>🎉 Level {game.level} cleared!</h2>
             <p>Score so far: <b>{game.score}</b> · Best: {best}</p>
             {game.bullseyeStreak > 1 && <p>🔥 {game.bullseyeStreak} bullseyes in a row — combo is live!</p>}
+            <p className="hint">Next level: farther down the range, smaller target.</p>
             <button type="button" className="primary" onClick={() => setGame((g) => startNextLevel(g))}>Next level ❯</button>
           </div>
         )}
-        {game.phase === 'won' && (
+        {phase === 'won' && (
           <div className="overlay">
             <h2>🏆 You win!</h2>
             <p>Final score <b>{game.score}</b> (needed {WIN_SCORE}) · Best: {best}</p>
             <button type="button" className="primary" onClick={startRun}>Play again</button>
           </div>
         )}
-        {game.phase === 'lost' && (
+        {phase === 'lost' && (
           <div className="overlay">
             <h2>❄ The snow wins</h2>
             <p>Final score <b>{game.score}</b> — needed {WIN_SCORE} · Best: {best}</p>
             <button type="button" className="primary" onClick={startRun}>Play again</button>
           </div>
         )}
-        {game.phase === 'paused' && (
+        {phase === 'paused' && (
           <div className="overlay">
             <h2>⏸ Paused</h2>
             <button type="button" className="primary" onClick={() => setGame(resume)}>Resume</button>{' '}
@@ -400,20 +352,15 @@ export default function App() {
         )}
       </div>
 
-      <section className="controls">
-        {game.phase === 'menu' && (
-          <button type="button" className="primary" onClick={startRun}>▶ Start</button>
-        )}
-        {game.phase === 'playing' && !flight && !drag && (
-          <p className="hint">Press on the range to aim, pull to draw, let go to fire. (Desktop: arrows aim, Space draws.)</p>
-        )}
-      </section>
+      {phase === 'playing' && (
+        <p className="hint center">Press &amp; drag to aim · hold to draw · release to fire. (Desktop: arrows + Space.)</p>
+      )}
 
       <footer>
         <p>
           Snow Archery — third EchoKit demo app. Touch-only by design: no mic,
-          no camera, no network; everything runs on your device. The voice-driven
-          demos are <b>Scream House</b> and <b>Hush</b>.
+          no camera, no network; everything runs on your device. The
+          voice-driven demos are <b>Scream House</b> and <b>Hush</b>.
         </p>
       </footer>
     </div>

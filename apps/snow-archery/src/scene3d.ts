@@ -1,0 +1,645 @@
+/**
+ * Snow Archery — the 3D scene: a hand-rolled perspective projection onto
+ * canvas 2D. No 3D engine, no dependencies. Every element (target, trees,
+ * ground, snow, arrows, particles) is a world point passed through
+ *
+ *   screenX = w/2 + f·(x − camX)/z
+ *   screenY = horizonY + f·(eyeY − y)/z          scale = f/z
+ *
+ * The camera sits at the player's eye (x = camX with a slow sway, y = EYE_Y,
+ * z = 0) looking down +z at the target plane. Pure maths lives in the
+ * projection helpers (unit-tested in Node); the draw functions take a ctx.
+ */
+import { BOW, EYE_Y, type ShotResult, type Target } from './archery';
+
+// ---------------------------------------------------------------------------
+// Projection (pure, DOM-free)
+// ---------------------------------------------------------------------------
+
+export interface View {
+  w: number;
+  h: number;
+  /** Focal length in pixels (~1.05 × height). */
+  f: number;
+  /** Screen y of the horizon / eye level. */
+  horizonY: number;
+  /** Lateral camera sway. */
+  camX: number;
+}
+
+export function makeView(w: number, h: number, t = 0): View {
+  return {
+    w,
+    h,
+    f: h * 1.05,
+    horizonY: h * 0.42,
+    camX: 0.25 * Math.sin(t * 0.3),
+  };
+}
+
+/** World (x right, y up, z down-range) → screen point + scale (f/z). */
+export function project(v: View, x: number, y: number, z: number): { sx: number; sy: number; s: number } {
+  const zz = Math.max(z, 0.1);
+  return {
+    sx: v.w / 2 + (v.f * (x - v.camX)) / zz,
+    sy: v.horizonY + (v.f * (EYE_Y - y)) / zz,
+    s: v.f / zz,
+  };
+}
+
+/** Inverse projection onto the plane at depth zT (where the finger aims). */
+export function screenToPlane(v: View, zT: number, sx: number, sy: number): { x: number; y: number } {
+  return {
+    x: ((sx - v.w / 2) * zT) / v.f + v.camX,
+    y: EYE_Y - ((sy - v.horizonY) * zT) / v.f,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scene state (snow, trees — generated once, mutated per frame)
+// ---------------------------------------------------------------------------
+
+interface Flake {
+  x: number;
+  y: number;
+  z: number;
+  v: number;
+  r: number;
+}
+
+export interface Tree {
+  x: number;
+  z: number;
+  h: number;
+  kind: 'pine' | 'snowman';
+}
+
+export interface FxPart {
+  dx: number;
+  dy: number;
+  speed: number;
+}
+
+export interface Fx {
+  kind: 'popup' | 'burst';
+  x: number;
+  y: number;
+  text?: string;
+  big?: boolean;
+  age: number;
+  parts?: FxPart[];
+}
+
+export const FX_TTL = 1.0;
+
+export interface Scene {
+  flakes: Flake[];
+  trees: Tree[];
+  stars: { x: number; y: number; r: number; tw: number }[];
+}
+
+function rand(min: number, max: number): number {
+  return min + Math.random() * (max - min);
+}
+
+export function createScene(): Scene {
+  const flakes: Flake[] = Array.from({ length: 140 }, () => ({
+    x: rand(-35, 35),
+    y: rand(0, 45),
+    z: rand(1.5, 55),
+    v: rand(1.5, 3.5),
+    r: rand(0.05, 0.14),
+  }));
+  // Trees flank the lane; keep the shooting corridor (|x| < 7) clear.
+  const trees: Tree[] = [];
+  for (let i = 0; i < 26; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    trees.push({
+      x: side * rand(7.5, 34),
+      z: rand(7, 52),
+      h: rand(3.5, 8.5),
+      kind: Math.random() < 0.12 ? 'snowman' : 'pine',
+    });
+  }
+  trees.sort((a, b) => b.z - a.z); // far → near
+  const stars = Array.from({ length: 70 }, () => ({
+    x: Math.random(),
+    y: Math.random() * 0.38, // above the horizon
+    r: 0.4 + Math.random() * 1.1,
+    tw: Math.random() * Math.PI * 2,
+  }));
+  return { flakes, trees, stars };
+}
+
+function stepFlakes(s: Scene, dt: number, wind: number): void {
+  for (const f of s.flakes) {
+    f.y -= f.v * dt;
+    f.x += wind * 5 * dt;
+    if (f.y < -1) {
+      f.y = rand(40, 48);
+      f.x = rand(-35, 35);
+    }
+    if (f.x > 40) f.x = -40;
+    if (f.x < -40) f.x = 40;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+export interface FlightAnim {
+  shot: ShotResult;
+  /** 0..1 along the flight. */
+  t: number;
+}
+
+export interface DrawParams {
+  t: number;
+  dt: number;
+  target: Target;
+  /** Live target centre height on the plane. */
+  targetY: number;
+  aim: { x: number; y: number } | null;
+  power: number;
+  wind: number;
+  /** Stuck arrows (all past shots). */
+  shots: ShotResult[];
+  /** In-flight arrow, or null. */
+  flight: FlightAnim | null;
+  fx: Fx[];
+  playing: boolean;
+}
+
+function drawSky(ctx: CanvasRenderingContext2D, v: View, s: Scene, t: number): void {
+  const g = ctx.createLinearGradient(0, 0, 0, v.h);
+  g.addColorStop(0, '#060a1c');
+  g.addColorStop(0.45, '#0d1838');
+  g.addColorStop(1, '#152449');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, v.w, v.h);
+
+  // stars
+  for (const st of s.stars) {
+    const a = 0.35 + 0.35 * Math.abs(Math.sin(t * 0.8 + st.tw));
+    ctx.fillStyle = `rgba(220,235,255,${a.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(st.x * v.w, st.y * v.h, st.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // aurora ribbons
+  for (let band = 0; band < 2; band++) {
+    const phase = t * 0.12 + band * 2.1;
+    const grad = ctx.createLinearGradient(0, 0, v.w, 0);
+    grad.addColorStop(0, 'rgba(74,222,128,0)');
+    grad.addColorStop(0.3, band === 0 ? 'rgba(74,222,128,0.16)' : 'rgba(167,139,250,0.14)');
+    grad.addColorStop(0.6, 'rgba(56,189,248,0.12)');
+    grad.addColorStop(1, 'rgba(56,189,248,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    const top = v.horizonY - v.h * (band === 0 ? 0.3 : 0.22);
+    const bottom = v.horizonY - v.h * 0.06;
+    ctx.moveTo(0, bottom);
+    for (let x = 0; x <= v.w; x += v.w / 8) {
+      const wave = Math.sin(phase + (x / v.w) * 5) * v.h * 0.04;
+      ctx.lineTo(x, top + wave);
+    }
+    for (let x = v.w; x >= 0; x -= v.w / 8) {
+      const wave = Math.sin(phase + (x / v.w) * 5) * v.h * 0.04;
+      ctx.lineTo(x, bottom + wave * 0.5);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // hill silhouettes (far background — parallax with the camera sway)
+  const hills: { h: number; color: string; parallax: number }[] = [
+    { h: 0.16, color: '#101c44', parallax: 3 },
+    { h: 0.1, color: '#152a5e', parallax: 8 },
+  ];
+  for (let i = 0; i < hills.length; i++) {
+    const hill = hills[i];
+    ctx.fillStyle = hill.color;
+    ctx.beginPath();
+    ctx.moveTo(0, v.horizonY + 1);
+    const off = -v.camX * hill.parallax;
+    for (let x = 0; x <= v.w; x += v.w / 6) {
+      const k = (x + off) / v.w;
+      const hy = v.horizonY - v.h * hill.h * (0.6 + 0.4 * Math.sin(k * 7 + i * 3));
+      ctx.lineTo(x, hy);
+    }
+    ctx.lineTo(v.w, v.horizonY + 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawGround(ctx: CanvasRenderingContext2D, v: View): void {
+  // snow field up to the horizon
+  const g = ctx.createLinearGradient(0, v.horizonY, 0, v.h);
+  g.addColorStop(0, '#8fa8d8');
+  g.addColorStop(0.25, '#c4d5f2');
+  g.addColorStop(1, '#eef4ff');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, v.horizonY, v.w, v.h - v.horizonY);
+
+  // horizon glow
+  const glow = ctx.createLinearGradient(0, v.horizonY - 8, 0, v.horizonY + 26);
+  glow.addColorStop(0, 'rgba(125,211,252,0.35)');
+  glow.addColorStop(1, 'rgba(125,211,252,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, v.horizonY - 8, v.w, 34);
+
+  // converging lane lines (perspective grid on the ground plane)
+  ctx.strokeStyle = 'rgba(90,120,190,0.28)';
+  ctx.lineWidth = 1;
+  for (let k = -5; k <= 5; k++) {
+    if (k === 0) continue;
+    const near = project(v, k * 6, 0, 4);
+    const far = project(v, k * 6, 0, 95);
+    ctx.beginPath();
+    ctx.moveTo(near.sx, near.sy);
+    ctx.lineTo(far.sx, far.sy);
+    ctx.stroke();
+  }
+  // cross lines at fixed depths — spacing compresses with distance
+  ctx.strokeStyle = 'rgba(90,120,190,0.18)';
+  for (const z of [5, 7, 10, 14, 20, 28, 40, 58]) {
+    const a = project(v, -40, 0, z);
+    const b = project(v, 40, 0, z);
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    ctx.stroke();
+  }
+}
+
+function drawFlake(ctx: CanvasRenderingContext2D, v: View, f: Flake): void {
+  const p = project(v, f.x, f.y, f.z);
+  const r = Math.max(0.6, f.r * p.s);
+  const a = Math.min(0.9, 0.15 + 0.75 * (1.6 / f.z));
+  ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+  ctx.beginPath();
+  ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPine(ctx: CanvasRenderingContext2D, v: View, tr: Tree): void {
+  const base = project(v, tr.x, 0, tr.z);
+  const top = project(v, tr.x, tr.h, tr.z);
+  const halfW = (tr.h * 0.36 * v.f) / tr.z;
+  // trunk
+  ctx.fillStyle = '#3a2b22';
+  const tw = Math.max(1, (0.22 * v.f) / tr.z);
+  ctx.fillRect(base.sx - tw / 2, base.sy, tw, (base.sy - top.sy) * 0.18);
+  // three stacked snowy triangles
+  for (let layer = 0; layer < 3; layer++) {
+    const ly0 = base.sy - ((base.sy - top.sy) * layer) / 3;
+    const ly1 = base.sy - ((base.sy - top.sy) * (layer + 0.85)) / 3;
+    const lw = halfW * (1 - layer * 0.22);
+    ctx.fillStyle = layer === 2 ? '#1d4235' : layer === 1 ? '#1a3a2f' : '#173329';
+    ctx.beginPath();
+    ctx.moveTo(base.sx, ly1);
+    ctx.lineTo(base.sx + lw / 2, (ly0 + ly1) / 2);
+    ctx.lineTo(base.sx + lw * 0.36, ly0);
+    ctx.lineTo(base.sx - lw * 0.36, ly0);
+    ctx.lineTo(base.sx - lw / 2, (ly0 + ly1) / 2);
+    ctx.closePath();
+    ctx.fill();
+    // snow cap on the top edge
+    ctx.strokeStyle = 'rgba(226,238,255,0.8)';
+    ctx.lineWidth = Math.max(1, (0.06 * v.f) / tr.z);
+    ctx.beginPath();
+    ctx.moveTo(base.sx, ly1);
+    ctx.lineTo(base.sx + lw / 2, (ly0 + ly1) / 2);
+    ctx.stroke();
+  }
+}
+
+function drawSnowman(ctx: CanvasRenderingContext2D, v: View, tr: Tree): void {
+  const h = tr.h * 0.6;
+  const base = project(v, tr.x, 0, tr.z);
+  const r1 = (h * 0.35 * v.f) / tr.z;
+  const r2 = r1 * 0.7;
+  const r3 = r1 * 0.45;
+  ctx.fillStyle = '#e8effc';
+  for (const [r, cy] of [
+    [r1, base.sy - r1],
+    [r2, base.sy - r1 * 2 - r2 * 0.7],
+    [r3, base.sy - r1 * 2 - r2 * 1.6 - r3 * 0.7],
+  ] as [number, number][]) {
+    ctx.beginPath();
+    ctx.arc(base.sx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // eyes + carrot
+  ctx.fillStyle = '#132';
+  ctx.beginPath();
+  ctx.arc(base.sx - r3 * 0.3, base.sy - r1 * 2 - r2 * 1.6 - r3 * 0.9, r3 * 0.12, 0, 7);
+  ctx.arc(base.sx + r3 * 0.3, base.sy - r1 * 2 - r2 * 1.6 - r3 * 0.9, r3 * 0.12, 0, 7);
+  ctx.fill();
+  ctx.fillStyle = '#ff9d4d';
+  ctx.fillRect(base.sx, base.sy - r1 * 2 - r2 * 1.6 - r3 * 0.6, r3 * 0.8, r3 * 0.18);
+}
+
+function drawTargetStand(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  const { target, targetY } = p;
+  const zT = target.z;
+  const postTop = project(v, target.cx, targetY - target.radius, zT);
+  const postBase = project(v, target.cx, 0, zT);
+  const w = Math.max(1.5, (0.14 * v.f) / zT);
+  ctx.strokeStyle = '#4a3a2c';
+  ctx.lineWidth = w;
+  ctx.beginPath();
+  ctx.moveTo(postBase.sx, postBase.sy);
+  ctx.lineTo(postTop.sx, postTop.sy);
+  ctx.stroke();
+  // tripod legs
+  for (const s of [-1, 1]) {
+    const foot = project(v, target.cx + s * target.radius * 0.9, 0, zT);
+    ctx.beginPath();
+    ctx.moveTo(foot.sx, foot.sy);
+    ctx.lineTo(postTop.sx, postTop.sy);
+    ctx.stroke();
+  }
+  // flavour beside the target
+  if (target.stand === 'tree') {
+    drawPine(ctx, v, { x: target.cx + target.radius * 1.8, z: zT - 1.5, h: target.radius * 1.6, kind: 'pine' });
+  } else {
+    drawSnowman(ctx, v, { x: target.cx + target.radius * 1.8, z: zT - 1.5, h: target.radius * 1.6, kind: 'snowman' });
+  }
+}
+
+function drawTarget(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  const { target, targetY } = p;
+  const c = project(v, target.cx, targetY, target.z);
+  const R = (target.radius * v.f) / target.z;
+  // rings: red / white alternating, bullseye small and bright
+  const rings: [number, string][] = [
+    [1.0, '#f4f7fb'],
+    [0.7, '#e33946'],
+    [0.45, '#f4f7fb'],
+    [0.2, '#e33946'],
+  ];
+  for (const [frac, color] of rings) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(c.sx, c.sy, R * frac, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // rim + glow
+  ctx.strokeStyle = '#22335e';
+  ctx.lineWidth = Math.max(1.5, (0.1 * v.f) / target.z);
+  ctx.beginPath();
+  ctx.arc(c.sx, c.sy, R, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.save();
+  ctx.shadowColor = 'rgba(125,211,252,0.5)';
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.arc(c.sx, c.sy, R * 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff5b67';
+  ctx.fill();
+  ctx.restore();
+  // pin in the bullseye
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.arc(c.sx, c.sy, Math.max(1, R * 0.03), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawStuckArrows(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  const zT = p.target.z;
+  for (const s of p.shots) {
+    const pt = project(v, s.impactX, s.impactY, zT);
+    const len = (1.1 * v.f) / zT;
+    ctx.strokeStyle = '#f4f8ff';
+    ctx.lineWidth = Math.max(1, (0.08 * v.f) / zT);
+    ctx.beginPath();
+    ctx.moveTo(pt.sx, pt.sy);
+    ctx.lineTo(pt.sx - len, pt.sy - len * 0.55);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(pt.sx, pt.sy, Math.max(1, len * 0.12), 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawFlight(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  const fl = p.flight!;
+  const zT = p.target.z;
+  const ease = fl.t; // z advances linearly — perspective does the rest
+  const pos = (t: number) => {
+    const z = BOW.z + (zT - BOW.z) * t;
+    const x = BOW.x + (fl.shot.impactX - BOW.x) * t;
+    const y = BOW.y + (fl.shot.impactY - BOW.y) * t + Math.sin(t * Math.PI) * 1.5;
+    return project(v, x, y, z);
+  };
+  // trail
+  ctx.strokeStyle = 'rgba(125,211,252,0.45)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let k = 0; k <= 8; k++) {
+    const t = Math.max(0, ease - (8 - k) * 0.05);
+    const a = pos(t);
+    if (k === 0) ctx.moveTo(a.sx, a.sy);
+    else ctx.lineTo(a.sx, a.sy);
+  }
+  ctx.stroke();
+  // arrow: shaft + head, size shrinks with depth
+  const a = pos(ease);
+  const sz = 0.45 * a.s;
+  ctx.strokeStyle = '#f4f8ff';
+  ctx.lineWidth = Math.max(1.2, 0.06 * a.s);
+  ctx.beginPath();
+  ctx.moveTo(a.sx - sz, a.sy - sz * 0.35);
+  ctx.lineTo(a.sx, a.sy);
+  ctx.stroke();
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.arc(a.sx, a.sy, Math.max(1.5, sz * 0.16), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawReticle(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  if (!p.aim) return;
+  const zT = p.target.z;
+  const a = project(v, p.aim.x, p.aim.y, zT);
+  const r = (1.6 * v.f) / zT;
+  ctx.strokeStyle = 'rgba(125,211,252,0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(a.sx, a.sy, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(a.sx - r * 1.8, a.sy);
+  ctx.lineTo(a.sx - r * 0.6, a.sy);
+  ctx.moveTo(a.sx + r * 0.6, a.sy);
+  ctx.lineTo(a.sx + r * 1.8, a.sy);
+  ctx.moveTo(a.sx, a.sy - r * 1.8);
+  ctx.lineTo(a.sx, a.sy - r * 0.6);
+  ctx.moveTo(a.sx, a.sy + r * 0.6);
+  ctx.lineTo(a.sx, a.sy + r * 1.8);
+  ctx.stroke();
+  // dot
+  ctx.fillStyle = '#7dd3fc';
+  ctx.beginPath();
+  ctx.arc(a.sx, a.sy, 2, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawBow(ctx: CanvasRenderingContext2D, v: View, power: number): void {
+  const cx = v.w / 2;
+  const cy = v.h * 0.86;
+  const rw = v.w * 0.16;
+  const rh = v.h * 0.16;
+  ctx.save();
+  ctx.strokeStyle = '#8a5a33';
+  ctx.lineWidth = Math.max(4, v.h * 0.014);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rw, rh, 0, Math.PI * 1.5, Math.PI * 2.5);
+  ctx.stroke();
+  // string: nock pulls back with the draw
+  const pull = power * v.w * 0.07;
+  ctx.strokeStyle = 'rgba(240,244,255,0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - rw * 0.0, cy - rh);
+  ctx.quadraticCurveTo(cx - pull, cy, cx, cy + rh);
+  ctx.stroke();
+  ctx.strokeStyle = '#d9c9a8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - rw * 0.7, cy + rh * 0.25);
+  ctx.lineTo(cx - pull * 0.9, cy);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawHudCanvas(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  // wind indicator, top centre
+  const label = Math.abs(p.wind) < 0.03 ? 'calm' : `${p.wind > 0 ? '→' : '←'}${Math.abs(p.wind).toFixed(2)}`;
+  ctx.save();
+  ctx.font = `600 ${Math.round(v.h * 0.032)}px system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(125,211,252,0.95)';
+  ctx.textAlign = 'center';
+  const n = Math.min(3, Math.ceil(Math.abs(p.wind) / 0.16));
+  ctx.fillText(`wind ${Math.abs(p.wind) < 0.03 ? '' : p.wind > 0 ? '→'.repeat(n) : '←'.repeat(n)}`, v.w / 2, v.h * 0.07);
+  ctx.font = `500 ${Math.round(v.h * 0.022)}px system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(159,179,217,0.85)';
+  ctx.fillText(label, v.w / 2, v.h * 0.105);
+  ctx.restore();
+
+  // draw-power meter, bottom left of the bow
+  if (p.power > 0.01) {
+    const bw = v.w * 0.3;
+    const bh = v.h * 0.02;
+    const bx = v.w / 2 - bw / 2;
+    const by = v.h * 0.955;
+    ctx.fillStyle = 'rgba(10,16,38,0.65)';
+    ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
+    const g = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+    g.addColorStop(0, '#4ade80');
+    g.addColorStop(0.6, '#ffd166');
+    g.addColorStop(1, '#ef4444');
+    ctx.fillStyle = g;
+    ctx.fillRect(bx, by, bw * p.power, bh);
+    ctx.strokeStyle = 'rgba(125,211,252,0.7)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx - 3, by - 3, bw + 6, bh + 6);
+  }
+}
+
+function drawFx(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  const zT = p.target.z;
+  for (const f of p.fx) {
+    const k = f.age / FX_TTL;
+    if (f.kind === 'popup') {
+      const pt = project(v, f.x, f.y + k * 5, zT);
+      ctx.save();
+      ctx.globalAlpha = 1 - k;
+      ctx.font = `800 ${Math.round((f.big ? 0.055 : 0.04) * v.h * Math.min(1, zT / 30 + 0.4))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = f.big ? '#7dd3fc' : '#ffd166';
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = 4;
+      ctx.fillText(f.text ?? '', pt.sx, pt.sy);
+      ctx.restore();
+    } else if (f.parts) {
+      for (const part of f.parts) {
+        const d = part.speed * k;
+        const pt = project(v, f.x + part.dx * d, f.y + part.dy * d, zT);
+        ctx.save();
+        ctx.globalAlpha = 1 - k;
+        ctx.fillStyle = f.big ? '#7dd3fc' : '#ffd166';
+        const r = Math.max(1, ((f.big ? 0.22 : 0.14) * v.f) / zT * (1 - k * 0.7));
+        ctx.beginPath();
+        ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+}
+
+/** One frame of the whole scene. Flakes advance by dt (wind-aware). */
+export function drawScene(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  v: View,
+  p: DrawParams,
+): void {
+  stepFlakes(scene, Math.min(p.dt, 0.1), p.wind);
+  drawSky(ctx, v, scene, p.t);
+  drawGround(ctx, v);
+
+  // far snow, then the depth-sorted trees / target, then near snow
+  for (const f of scene.flakes) if (f.z > 12) drawFlake(ctx, v, f);
+
+  for (const tr of scene.trees) {
+    if (tr.z < p.target.z + 3 && tr.z > p.target.z - 3 && Math.abs(tr.x - p.target.cx) < 6) continue;
+    (tr.kind === 'pine' ? drawPine : drawSnowman)(ctx, v, tr);
+  }
+  drawTargetStand(ctx, v, p);
+  drawTarget(ctx, v, p);
+  drawStuckArrows(ctx, v, p);
+  if (p.flight) drawFlight(ctx, v, p);
+
+  for (const f of scene.flakes) if (f.z <= 12) drawFlake(ctx, v, f);
+
+  if (p.playing) {
+    drawReticle(ctx, v, p);
+    drawBow(ctx, v, p.power);
+    drawHudCanvas(ctx, v, p);
+  }
+  drawFx(ctx, v, p);
+}
+
+/** Spawn the hit feedback for a shot (popup + burst) at the impact point. */
+export function spawnShotFx(shot: ShotResult): Fx[] {
+  const out: Fx[] = [];
+  const big = shot.ring === 10;
+  out.push({
+    kind: 'popup',
+    x: shot.impactX,
+    y: shot.impactY,
+    text: shot.points > 0 ? `+${shot.points}` : 'MISS',
+    big,
+    age: 0,
+  });
+  if (shot.ring === 10)
+    out.push({ kind: 'popup', x: shot.impactX, y: shot.impactY + 1.5, text: 'BULLSEYE!', big: true, age: 0 });
+  if (shot.windBonus)
+    out.push({ kind: 'popup', x: shot.impactX, y: shot.impactY - 1.5, text: 'wind read +25', big: false, age: 0 });
+  const parts: FxPart[] = [];
+  const n = big ? 14 : 8;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.5;
+    const sp = (big ? 2.2 : 1.3) + Math.random() * 0.8;
+    parts.push({ dx: Math.cos(a), dy: Math.sin(a), speed: sp });
+  }
+  out.push({ kind: 'burst', x: shot.impactX, y: shot.impactY, big, age: 0, parts });
+  return out;
+}
