@@ -6,7 +6,7 @@
  *   useSoundEvent(engine, 'clap', () => lightCandle());
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createEngine, loadSavedCalibration, type EngineHandle } from './engine';
+import { createEngine, type EngineHandle } from './engine';
 import type { Calibration, SoundEvent, SoundEventType } from 'echokit';
 
 export function useEchoKit(): EngineHandle & {
@@ -22,9 +22,7 @@ export function useEchoKit(): EngineHandle & {
 } {
   const ref = useRef<EngineHandle | null>(null);
   if (ref.current === null) {
-    ref.current = createEngine();
-    const saved = loadSavedCalibration();
-    if (saved) ref.current.detector.setCalibration(saved);
+    ref.current = createEngine(); // reloads the saved per-device calibration itself
   }
   const engine = ref.current;
   const [mode, setMode] = useState<EngineModeState>('idle');
@@ -66,9 +64,16 @@ export function useEchoKit(): EngineHandle & {
 
   const calibrate = useCallback(
     async (durationMs?: number) => {
-      const cal = await engine.calibrate(durationMs);
-      setCalibration(cal);
-      return cal;
+      try {
+        const cal = await engine.calibrate(durationMs);
+        setCalibration(cal);
+        setError(null);
+        return cal;
+      } catch (e) {
+        // Surface mic/permission failures so the app can offer Demo Mode.
+        setError(e instanceof Error ? e.message : 'Microphone unavailable.');
+        throw e;
+      }
     },
     [engine],
   );

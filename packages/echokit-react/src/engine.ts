@@ -42,12 +42,15 @@ const SAMPLE_RATE = 16000;
 
 export function createEngine(): EngineHandle {
   const bus = new EchoEventBus();
-  const detector = new SoundDetector(defaultCalibration(), { sampleRate: SAMPLE_RATE });
+  // Per-device persistence: reload the saved calibration (if any) so the
+  // whole engine — detector AND the calibration apps read — starts from it.
+  const initial = loadSavedCalibration() ?? defaultCalibration();
+  const detector = new SoundDetector(initial, { sampleRate: SAMPLE_RATE });
   let mode: EngineMode = 'idle';
   let level = 0;
   let mic: MicEngine | null = null;
   let demoTimer: ReturnType<typeof setInterval> | null = null;
-  let calibration: Calibration = defaultCalibration();
+  let calibration: Calibration = initial;
   const events: SoundEvent[] = [];
 
   const emit = (ev: SoundEvent) => {

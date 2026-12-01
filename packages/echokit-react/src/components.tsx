@@ -19,20 +19,26 @@ export function CalibrationWizard({
   const [progress, setProgress] = useState(0);
   const [running, setRunning] = useState(false);
   const [done, setDone] = useState<Calibration | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const start = () => {
     setRunning(true);
     setProgress(0);
+    setError(null);
     const started = performance.now();
     const timer = setInterval(() => {
       setProgress(Math.min(1, (performance.now() - started) / durationMs));
     }, 100);
     void onCalibrate(durationMs)
       .then((cal) => setDone(cal))
-      .catch(() => setDone(null))
+      .catch((e: unknown) => {
+        // Mic denied or unavailable — never a bare error: skip stays offered.
+        setError(
+          e instanceof Error ? e.message : 'Microphone unavailable.',
+        );
+      })
       .finally(() => {
         clearInterval(timer);
-        setProgress(1);
         setRunning(false);
       });
   };
@@ -52,11 +58,13 @@ export function CalibrationWizard({
         />
       </div>
       <p>
-        {done
-          ? `Done — noise floor ${done.noiseFloor.toFixed(4)} (clap above ${done.thresholds.clap.toFixed(3)}, shout above ${done.thresholds.shout.toFixed(3)}).`
-          : running
-            ? `Listening… ${Math.round(progress * 100)}%`
-            : 'Ready when you are.'}
+        {error
+          ? `Microphone unavailable: ${error} — you can skip and use Demo Mode or the keyboard (C/S/W).`
+          : done
+            ? `Done — noise floor ${done.noiseFloor.toFixed(4)} (clap above ${done.thresholds.clap.toFixed(3)}, shout above ${done.thresholds.shout.toFixed(3)}).`
+            : running
+              ? `Listening… ${Math.round(progress * 100)}%`
+              : 'Ready when you are.'}
       </p>
       <button type="button" onClick={start} disabled={running}>
         {running ? 'Listening…' : done ? 'Re-calibrate' : 'Start calibration'}
