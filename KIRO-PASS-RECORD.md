@@ -16,13 +16,14 @@ record, not from memory.
   approved by the entrant on his phone 1 Dec 19:51 WIB
   (`kiro-cli whoami` → "Logged in with Builder ID, Email:
   baruakun09714@gmail.com"). Never logged out.
-- **Final state:** `main` HEAD `fc7cf43`, pushed to origin; `gh-pages`
-  `a4ff049`, pushed; live site verified HTTP 200 for the landing page and
+- **Final state:** `main` HEAD `4435082`, pushed to origin; `gh-pages`
+  `cd55937`, pushed; live site verified HTTP 200 for the landing page and
   all three apps (snow-archery serving the hand-fixed bundle
-  `index-P8efznpG.js`). The Kiro pass itself ended at `6dc0a33` /
-  `99e4a8e` (§10); `711fec3` / `4038a1c` (§11) and `fc7cf43` / `a4ff049`
-  (§12) are post-pass HAND-FIXES — done by Lina's team, NOT by Kiro
-  (Kiro blocked on the Free-plan monthly request limit).
+  `index-d04S6Phn.js`). The Kiro pass itself ended at `6dc0a33` /
+  `99e4a8e` (§10); `711fec3` / `4038a1c` (§11), `fc7cf43` / `a4ff049`
+  (§12) and `4435082` / `cd55937` (§13) are post-pass HAND-FIXES — done
+  by Lina's team, NOT by Kiro (Kiro blocked on the Free-plan monthly
+  request limit).
 
 ## How Kiro was driven (method)
 
@@ -693,3 +694,112 @@ headless verification cannot replace a real-device check. Any further
 Kiro work is still blocked until the monthly request limit resets or the
 4,000 Kiroween credits are redeemed (unverified whether that restores
 requests).
+
+## §13 — Post-pass hand-fix 3: first-person bow + archer's hand aims at the target (2 Dec 2026, Lina's team — NOT Kiro)
+
+**Entrant's requests (2 Dec 00:59 and 01:01 WIB, his words):** "Arah
+busurnya menghadap ke target. Jadikan seperti orang yang sedang memegang
+busur dan memanahnya" — then, folded into the same fix and one deploy:
+"Tambahkan juga objek tangan orang yang memegang busur. Buat seperti
+nyata contoh kayak orang yang sedang mau memanah dengan pandangan nya
+sendiri." The old bow was a static ellipse arc at bottom-centre that
+pointed nowhere; he wanted the bow aimed at the target like a person
+holding it, seen through the archer's own eyes.
+
+**What changed** (hand-fix by Lina's team; Kiro still blocked on the
+Free-plan monthly request limit — no Kiro session was involved):
+
+- `scene3d.ts` — new pure helper `bowPose(v, aimSx, aimSy, power)`
+  (exported for tests): the grip rises as you draw (0.83h at rest →
+  0.73h at full draw) and tracks the aim point laterally; the limb axis
+  leans toward the aim (up to ±0.3 rad) plus a 0.5 rad sideways rest
+  lean that straightens as you draw; the string nock pulls back toward
+  the archer with power (0 → 0.045h); the nocked arrow runs from the
+  nock toward the aim point, foreshortened (min 0.16h, 45% of the
+  distance). The whole bow stays on-canvas at the aim extremes
+  (test-verified).
+- `scene3d.ts` — `drawBow` rewritten (was a static ellipse arc):
+  recurve limbs as a quadratic arc bulging toward the aim (bold main
+  stroke `#8a5a33` + lighter highlight `#c08a4e`, so the bow reads at
+  phone size and does not blend into the target stand's legs), darker
+  riser, string from the limb tips to the pulled-back nock, and a black
+  nocked arrow (`#111111` + light outline, thicker shaft) pointing at
+  the aim. The bow is drawn unzoomed (drawn after `ctx.restore()` in
+  `drawScene`), same as the reticle and HUD.
+- `scene3d.ts` — the archer's hand, first-person view, drawn in the
+  bow's own frame (translated to the grip, rotated by the lean) so hand
+  and bow move as one unit toward the aim point: skin-toned palm/back
+  of the hand (`#e8b48a`, darker edge `#b97f52`, shading), four fingers
+  wrapped around the grip as thick rounded bars across the riser with
+  knuckle bumps and separation lines, a diagonal thumb with a
+  thumbnail on the far side, and a navy sleeve (`#24406b`, dark cuff)
+  running from the wrist down to the bottom edge of the screen. The
+  draw hand (string-pulling hand) was deliberately NOT added — the
+  nock sits too close to the grip for a second hand to read without
+  cluttering the frame; the string pull-back already communicates the
+  draw.
+- `scene3d.ts` — `drawScene` now passes the full `DrawParams` to
+  `drawBow` (was `p.power` only) so the bow can read the aim point.
+  The §11 freeze fix (no remount, no 0×0 view), the black arrow, the
+  slow-mo close-up zoom and the no-stuck-arrow rule are all intact.
+  Game rules and touch controls UNCHANGED (rings, combo ×2, wind,
+  levels, win ≥ 90, drag aim / hold to draw / release to fire).
+  Scream House + Hush untouched.
+- `archery.test.ts` — +9 tests (49 total in the file): `bowPose`
+  grip rises with power, lean follows the aim (left aim → top leans
+  left), rest pose lower + more sideways lean than full draw, nock
+  pulls back relative to the grip (0 at rest, 0.045h at full draw),
+  nocked arrow points from the string toward the aim and stops short
+  (foreshortened), whole bow on-canvas at the aim extremes; drawing
+  tests — hand + sleeve drawn in skin tones at the grip (only the hand
+  uses `ellipse`), hand + bow follow the aim on screen (sleeve-base
+  midpoint = grip x, left aim < right aim), hand rises with the draw.
+  The recording canvas mock now also records `lineTo` and `ellipse`
+  calls (needed for the sleeve-base and palm assertions; verified no
+  existing test regressed).
+
+**Tests (commit `4435082`):** full suite **123 passed | 1 skipped
+(124)** — the 1 skipped is still the intentional door-slam repro.
+`tsc --noEmit` clean; `vite build` clean (snow-archery 167.11 kB JS,
+new bundle `index-d04S6Phn.js`). Repo-local binaries used (pnpm not on
+PATH), same as §11/§12.
+
+**Headless verification (chrome-headless-shell, CDP, 390×844 @ dpr 2,
+live build, drag-hold left then right, both shots fired):** bow
+centroid x rest 172.1 → left 163.7 → right 181.5 CSS (tracks across
+17.8 CSS for a ±45 CSS aim swing); bow centroid y falls as the draw
+grows on both sides (left 226 → 211.3, right 230.2 → 219.2 — the bow
+RISES while drawing); hand centroid x left 179.2 → right 193.2 (the
+hand moves with the bow); skin/sleeve/bow-black-arrow pixels present
+at rest and while aiming; canvas backing stayed 752×563, page
+responsive throughout (no CDP timeouts). The left shot scored 31
+(6-ring + wind-read bonus); the right shot missed. Screenshots viewed:
+the bow is now clearly visible — thicker limbs with highlight, string
+and black nocked arrow — the hand grips it with fingers wrapped around
+the riser, and the whole assembly leans left/right with the reticle.
+Two iterations: the first live build's bow read as thin sticks
+blending into the tripod legs (verified by viewing the screenshots),
+so the limbs were made bolder (0.12h → 0.14h, thicker stroke +
+highlight, thicker nocked arrow) and re-verified before this record;
+the first verify run also failed its own range threshold (7.3 vs 8
+CSS) — the threshold was wrong, not the bow: the grip only moves a
+fraction of the aim offset by design (the lean + arrow carry the aim),
+so the threshold was corrected to 5 CSS with the reason recorded, and
+the re-run passed at 17.8 CSS.
+
+**Deploy:** `main` `4435082` pushed (two commits: `77cb3f8` the
+bow + hand, `4435082` the bolder limbs); `gh-pages` rebuilt manually
+per REMAINING.md §6 and force-pushed as `cd55937` (from `a4ff049`) —
+the staging copy was taken from the live `gh-pages` branch, only
+`snow-archery/` was replaced; scream-house + hush live files kept
+as-is (source untouched). Live:
+`https://brilliyan010.github.io/echokit/snow-archery/` HTTP 200
+serving the new bundle `index-d04S6Phn.js` (was
+`index-P8efznpG.js`); landing, scream-house and hush all HTTP 200.
+
+**Still undone:** the entrant should re-playtest on his phone before
+the 5 Dec submit (touch feel, bow/hand readability, slow-mo feel, and
+now the bow-aim change); headless verification cannot replace a
+real-device check. Any further Kiro work is still blocked until the
+monthly request limit resets or the 4,000 Kiroween credits are redeemed
+(unverified whether that restores requests).
