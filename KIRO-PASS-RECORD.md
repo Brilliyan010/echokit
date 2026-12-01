@@ -16,11 +16,13 @@ record, not from memory.
   approved by the entrant on his phone 1 Dec 19:51 WIB
   (`kiro-cli whoami` → "Logged in with Builder ID, Email:
   baruakun09714@gmail.com"). Never logged out.
-- **Final state:** `main` HEAD `6dc0a33`, pushed to origin; `gh-pages`
-  `99e4a8e`, pushed; live site verified HTTP 200 for the landing page and
-  all three apps (snow-archery serving the new front-view 3D bundle).
-  (Was `0a062cc` / `858dbca` at the end of the original pass; see §10
-  for the front-view 3D rework.)
+- **Final state:** `main` HEAD `711fec3`, pushed to origin; `gh-pages`
+  `4038a1c`, pushed; live site verified HTTP 200 for the landing page and
+  all three apps (snow-archery serving the hand-fixed bundle
+  `index-BCTJUUHA.js`). The Kiro pass itself ended at `6dc0a33` /
+  `99e4a8e` (§10); `711fec3` / `4038a1c` are the post-pass HAND-FIX in
+  §11 — done by Lina's team, NOT by Kiro (Kiro blocked on the Free-plan
+  monthly request limit).
 
 ## How Kiro was driven (method)
 
@@ -511,3 +513,102 @@ restores requests is UNVERIFIED — do not claim it until tested.
 submit; needs a physical device. Any further Kiro work is blocked
 until the monthly request limit resets or credits are redeemed (see
 above — unverified).
+
+## 11. Post-pass HAND-FIX: Snow Archery freeze + rendering bugs (1 Dec 2026, night)
+
+**NOT Kiro.** This fix was done by hand by Lina's team. Kiro was blocked:
+the Free plan's MONTHLY REQUEST COUNT limit was hit mid-session in §10
+(`UsageLimitReachedError`, code -32000), so no Kiro agent could run this.
+Do not claim Kiro did it. `SUBMISSION.md` was NOT rewritten here.
+
+**What was broken (entrant's phone playtest, 1 Dec 22:16 WIB):** after a
+scoring hit (Score 8, Level 1/3), the canvas showed only a huge white
+outer ring + a red ring sliver at the right edge — the target was ~4–6×
+too big and off-centre right, not visible in the centre at all. The
+in-flight arrow was barely visible (~11 CSS px). The ground rendered
+dark teal instead of the designed light snow gradient, and the bow was
+not visible. Scoring itself worked (he scored 8 — hit maths fine,
+rendering only).
+
+**Root cause — a freeze, not a stale deploy.** The live bundle was
+byte-identical to a fresh local build, and a headless repro at 390×844
+@dpr 2 rendered the scene correctly BEFORE any scoring hit, so the bug
+was in the code as written, triggered at runtime by a scoring hit:
+
+1. `App.tsx` put `key={shakeKey}` on the stage div, so every scoring hit
+   **remounted the whole stage — canvas included**.
+2. The resize effect (`[]` deps) still held the OLD canvas element; its
+   `ResizeObserver` fired when the old canvas was detached, measured
+   0×0, and set the view to `makeView(0, 0)`.
+3. The next animation frame called `drawScene` with `v.w = 0`, and the
+   sky loops stepped by `v.w/N` — a step of **0** — so the aurora loop
+   (`for (let x = 0; x <= v.w; x += v.w / 8)`) **spun forever** and the
+   renderer main thread pinned at ~100%. Reproduced twice headless:
+   after one scoring hit, `Runtime.evaluate` and `Page.captureScreenshot`
+   both timed out; two wedged renderer processes sat at 60–84% CPU.
+   The page was frozen after ANY scoring hit.
+4. The giant target / dark ground / invisible bow were the last painted
+   frame before the freeze: the new canvas starts at the default 300×150
+   backing while the view still held the old 752×563, so the scene drew
+   ~2.5×/3.75× too large — target huge and off-centre right, horizon
+   (0.42·563 = 236 backing px) below the 150-tall canvas (dark sky
+   everywhere), bow (cy ≈ 484) off-canvas.
+
+**What changed (commit `711fec3`, main):**
+- `App.tsx` — the shake now replays by toggling the `shake` class on the
+  stable stage (`stageRef` + effect on `shakeKey`); the remounting `key`
+  is gone. `resize()` skips 0×0 rects (a zero view can never be set).
+- `scene3d.ts` — sky aurora + hill loops use fixed segment counts (never
+  step by `v.w/N`); `drawScene` early-returns on a zero/negative view;
+  in-flight arrow gets a size floor (`flightArrowSize`, ≥ 6% of canvas
+  height) with thicker shaft + bigger head; stuck arrows get a length
+  floor (`stuckArrowLength`, ≥ 9% of canvas height); bow shrunk
+  (0.16w → 0.10w) with a nocked arrow so it reads as a bow; wind HUD
+  moved to top-left (it printed over the target when the target rode
+  high); stand companion clamped on-screen (±14 world units); near trees
+  min depth 7 → 14 (they projected enormous and got cut off).
+- `archery.ts` — `makeRound` clamps L1 `cy` (≤ ~17.1) so the target top
+  never clips the canvas edge (was 13–19; at cy ≈ 19 the top was above
+  the canvas).
+- Game rules UNCHANGED (rings 10/8/6/4, combo ×2, wind bonus +25,
+  3 levels × 3 arrows, win ≥ 90). Touch controls UNCHANGED (drag aim,
+  hold to draw, release to fire). Scream House + Hush untouched.
+
+**Tests (commit `711fec3`):** +6 regression tests in
+`archery.test.ts` (34 total) — target fully on-canvas at every level for
+phone viewports (worst-case cy/cx incl. L3 moving amplitude), arrow size
+floors, and `drawScene` with a zero view returning immediately (a hang
+would fail by timeout). Full suite: **107 passed | 1 skipped (108)** —
+the 1 skipped is still the intentional door-slam repro. `tsc --noEmit`
+clean; `vite build` clean (snow-archery 164.89 kB JS). Note: `pnpm` was
+not on PATH in this session, so the suite was run via the repo-local
+binaries (`./node_modules/.bin/vitest run`, `./node_modules/.bin/tsc`,
+`./node_modules/.bin/vite build`) — same commands the package scripts
+invoke.
+
+**Headless verification (chrome-headless-shell, CDP, 390×844 @ dpr 2):**
+against the local fixed build AND the live build, 3 scoring shots each
+(Score 0 → 10/8 → 23/16 → 38/26): the page stayed responsive after
+every hit (no CDP timeouts — previously it wedged after the first), the
+canvas backing stayed 752×563, the target stayed centred
+(cx ≈ 162–173, cy ≈ 85–108 CSS) with radius ≈ 0.206h, ground samples
+light ([209,222,246]), bow pixels present while playing (280 vs 7–9
+when not playing). Screenshots viewed: target fully visible with all
+rings, arrow visible in flight and stuck, bow readable at bottom
+centre, wind text top-left, light snow ground. The 3-bullseye run
+reached "Level 1 cleared!" — the game flow works end to end.
+
+**Deploy:** `main` `711fec3` pushed; `gh-pages` rebuilt manually per
+REMAINING.md §6 and force-pushed as `4038a1c` (from `99e4a8e`) — the
+staging copy was taken from the live `gh-pages` branch, only
+`snow-archery/` was replaced (scream-house + hush rebuilt and verified
+byte-identical to live, so they are unchanged). Live:
+`https://brilliyan010.github.io/echokit/snow-archery/` HTTP 200 serving
+the new bundle `index-BCTJUUHA.js` (was `index-zVfo5rH_.js`).
+
+**Still undone:** R7 is now the fixed version — the entrant should
+re-playtest on his phone before the 5 Dec submit (touch feel, aim
+readability); headless verification cannot replace a real-device check.
+Any further Kiro work is still blocked until the monthly request limit
+resets or the 4,000 Kiroween credits are redeemed (unverified whether
+that restores requests).
