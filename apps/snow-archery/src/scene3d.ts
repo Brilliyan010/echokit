@@ -560,13 +560,13 @@ export interface BowPose {
 export function bowPose(v: View, aimSx: number, aimSy: number, power: number): BowPose {
   const p = Math.min(1, Math.max(0, power));
   // The grip rises as you draw and tracks the aim point laterally.
-  const gripY = v.h * (0.85 - 0.1 * p);
+  const gripY = v.h * (0.83 - 0.1 * p);
   const gripX = v.w / 2 + (aimSx - v.w / 2) * (0.1 + 0.1 * p);
   // The top of the bow leans toward the aim point; at rest (power 0) the
   // bow rests with an extra sideways lean, and straightens as you draw.
   const aimLean = Math.min(1, Math.max(-1, (aimSx - gripX) / (v.w / 2))) * 0.3;
   const tilt = aimLean + (1 - p) * 0.5;
-  const limb = v.h * 0.12;
+  const limb = v.h * 0.14;
   // The string nock pulls back toward the archer (down-screen) with power.
   const nock = { x: gripX, y: gripY + p * v.h * 0.045 };
   // The nocked arrow runs from the nock toward the aim point,
@@ -625,9 +625,17 @@ function drawBow(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
   ctx.stroke();
 
   // --- Bow limbs: a recurve arc bulging toward the aim --------------------
+  // Drawn bold (main stroke + lighter highlight) so the bow reads clearly
+  // at phone size and does not blend into the target stand's legs.
   ctx.strokeStyle = '#8a5a33';
-  ctx.lineWidth = Math.max(3, v.h * 0.01);
+  ctx.lineWidth = Math.max(4, v.h * 0.016);
   ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(tip1.x, tip1.y);
+  ctx.quadraticCurveTo(ctrl.x, ctrl.y, tip2.x, tip2.y);
+  ctx.stroke();
+  ctx.strokeStyle = '#c08a4e';
+  ctx.lineWidth = Math.max(1.5, v.h * 0.005);
   ctx.beginPath();
   ctx.moveTo(tip1.x, tip1.y);
   ctx.quadraticCurveTo(ctrl.x, ctrl.y, tip2.x, tip2.y);
@@ -652,7 +660,7 @@ function drawBow(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
   // --- Nocked arrow: black shaft + head + fletching, pointing at the aim --
   const nock = pose.nock;
   const tip = pose.arrowTip;
-  const shaftW = Math.max(1.2, v.h * 0.008);
+  const shaftW = Math.max(1.5, v.h * 0.011);
   const headR = Math.max(1.5, v.h * 0.006);
   const arrowPath = () => {
     ctx.beginPath();
