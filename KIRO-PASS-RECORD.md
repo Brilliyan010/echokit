@@ -16,7 +16,7 @@ record, not from memory.
   approved by the entrant on his phone 1 Dec 19:51 WIB
   (`kiro-cli whoami` → "Logged in with Builder ID, Email:
   baruakun09714@gmail.com"). Never logged out.
-- **Final state:** `main` HEAD `4435082`, pushed to origin; `gh-pages`
+- **Final state:** `main` HEAD `d48b87e` (record commit on top of `4435082`), pushed to origin; `gh-pages`
   `cd55937`, pushed; live site verified HTTP 200 for the landing page and
   all three apps (snow-archery serving the hand-fixed bundle
   `index-d04S6Phn.js`). The Kiro pass itself ended at `6dc0a33` /
