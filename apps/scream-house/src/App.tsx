@@ -13,6 +13,7 @@ import {
   ROOMS,
   applySoundEvent,
   createGame,
+  ghostsHere,
   spawnGhost,
   tick,
   type GameState,
@@ -91,7 +92,7 @@ export default function App() {
   };
 
   const room = ROOMS.find((r) => r.id === game.room) ?? ROOMS[0];
-  const ghost = game.ghosts[0];
+  const ghost = ghostsHere(game)[0];
   const candles = '🕯️'.repeat(game.candles) + '·'.repeat(MAX_CANDLES - game.candles);
 
   return (

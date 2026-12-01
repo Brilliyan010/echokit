@@ -76,6 +76,11 @@ export function spawnGhost(state: GameState, now: number, rng: Rng = Math.random
     `A ${kind} appears in ${ROOMS.find((r) => r.id === state.room)?.name}! Shout to banish it!`);
 }
 
+/** Ghosts in the room the player is currently standing in ("near"). */
+export function ghostsHere(state: GameState): Ghost[] {
+  return state.ghosts.filter((g) => g.room === state.room);
+}
+
 export function applySoundEvent(
   state: GameState,
   type: SoundEventType,
@@ -84,10 +89,12 @@ export function applySoundEvent(
   if (state.phase !== 'playing') return state;
   switch (type) {
     case 'shout': {
-      if (state.ghosts.length === 0) {
+      const here = ghostsHere(state);
+      if (here.length === 0) {
         return pushLog({ ...state, score: state.score + 5 }, 'You shout into the dark. Nothing answers… (+5)');
       }
-      const [banished, ...rest] = state.ghosts;
+      const banished = here[0];
+      const rest = state.ghosts.filter((g) => g.id !== banished.id);
       const banishedCount = state.banishedThisLevel + 1;
       let next: GameState = {
         ...state,
@@ -125,7 +132,7 @@ export function applySoundEvent(
       );
     }
     case 'silence': {
-      if (state.ghosts.length > 0) return state;
+      if (ghostsHere(state).length > 0) return state;
       return pushLog({ ...state, score: state.score + 10 }, 'Perfect stillness… the house approves. (+10)');
     }
     default:
@@ -133,10 +140,12 @@ export function applySoundEvent(
   }
 }
 
-/** Ghost attacks + game-over check. Call on a timer while playing. */
+/** Ghost attacks + game-over check. Call on a timer while playing.
+ *  Only a ghost in the player's room can attack — one left behind in
+ *  another room waits there (it does not follow you). */
 export function tick(state: GameState, now: number): GameState {
   if (state.phase !== 'playing') return state;
-  const attacking = state.ghosts.find((g) => now - g.spawnedAt >= GHOST_ATTACK_MS);
+  const attacking = ghostsHere(state).find((g) => now - g.spawnedAt >= GHOST_ATTACK_MS);
   if (!attacking) return state;
   const candles = state.candles - 1;
   const rest = state.ghosts.filter((g) => g.id !== attacking.id);

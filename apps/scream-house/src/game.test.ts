@@ -3,6 +3,7 @@ import {
   GHOSTS_PER_LEVEL,
   applySoundEvent,
   createGame,
+  ghostsHere,
   spawnGhost,
   tick,
 } from './game';
@@ -71,6 +72,46 @@ describe('Scream House game logic', () => {
     g = tick(g, 9000);
     expect(g.candles).toBe(1);
     expect(g.ghosts).toHaveLength(0);
+  });
+
+  it('a ghost left behind in another room does not attack', () => {
+    let g = createGame(0);
+    g = spawnGhost(g, 0, rng); // in the foyer
+    g = applySoundEvent(g, 'whisper', 100); // sneak to the library
+    g = tick(g, 60000); // long after the 9 s timer
+    expect(g.candles).toBe(2);
+    expect(g.ghosts).toHaveLength(1); // it is still waiting in the foyer
+    expect(g.room).toBe('library');
+    expect(ghostsHere(g)).toHaveLength(0);
+  });
+
+  it('a shout in another room banishes nothing (no ghost near)', () => {
+    let g = createGame(0);
+    g = spawnGhost(g, 0, rng);
+    g = applySoundEvent(g, 'whisper', 100); // now in the library
+    g = applySoundEvent(g, 'shout', 200);
+    expect(g.ghosts).toHaveLength(1); // foyer ghost untouched
+    expect(g.score).toBe(25 + 5); // whisper + empty shout, no banish
+  });
+
+  it('silence in a quiet room still earns the bonus with a ghost elsewhere', () => {
+    let g = createGame(0);
+    g = spawnGhost(g, 0, rng);
+    g = applySoundEvent(g, 'whisper', 100); // library, foyer ghost left behind
+    g = applySoundEvent(g, 'silence', 200);
+    expect(g.score).toBe(25 + 10);
+  });
+
+  it('whispering back to a haunted room brings the ghost back into play', () => {
+    let g = createGame(0);
+    g = spawnGhost(g, 0, rng);
+    g = applySoundEvent(g, 'whisper', 100); // library
+    g = applySoundEvent(g, 'whisper', 200); // attic
+    g = applySoundEvent(g, 'whisper', 300); // back to the foyer
+    expect(ghostsHere(g)).toHaveLength(1);
+    g = applySoundEvent(g, 'shout', 400);
+    expect(ghostsHere(g)).toHaveLength(0);
+    expect(g.score).toBe(25 * 3 + 100);
   });
 
   it('losing the last candle ends the game', () => {
