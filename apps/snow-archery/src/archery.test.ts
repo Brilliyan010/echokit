@@ -19,6 +19,7 @@ import {
   type GameState,
 } from './archery';
 import {
+  bowPose,
   createScene,
   drawScene,
   flightArrowSize,
@@ -354,10 +355,11 @@ describe('hand-fix: arrow visibility floors', () => {
   });
 });
 
-/** Canvas stand-in that records arc centres, line start points, applied
- *  scale factors, and assigned stroke/fill styles. */
+/** Canvas stand-in that records arc centres, ellipse centres, line start
+ *  points, applied scale factors, and assigned stroke/fill styles. */
 interface RecordedFrame {
   arcs: [number, number][];
+  ellipses: [number, number][];
   lines: [number, number][];
   scales: number[];
   strokes: string[];
@@ -365,7 +367,7 @@ interface RecordedFrame {
 }
 
 function freshRec(): RecordedFrame {
-  return { arcs: [], lines: [], scales: [], strokes: [], fills: [] };
+  return { arcs: [], ellipses: [], lines: [], scales: [], strokes: [], fills: [] };
 }
 
 function recordingCtx(rec: RecordedFrame) {
@@ -379,7 +381,15 @@ function recordingCtx(rec: RecordedFrame) {
           return (x: number, y: number, ..._rest: unknown[]) => {
             rec.arcs.push([x, y]);
           };
+        if (k === 'ellipse')
+          return (x: number, y: number, ..._rest: unknown[]) => {
+            rec.ellipses.push([x, y]);
+          };
         if (k === 'moveTo')
+          return (x: number, y: number) => {
+            rec.lines.push([x, y]);
+          };
+        if (k === 'lineTo')
           return (x: number, y: number) => {
             rec.lines.push([x, y]);
           };
@@ -523,5 +533,115 @@ describe('hand-fix: zero-view safety (the freeze)', () => {
     drawScene(ctx, createScene(), makeView(752, 563, 0), frameParams());
     expect(calls).toContain('fillRect');
     expect(calls).toContain('arc');
+  });
+});
+
+describe('hand-fix: first-person bow aims at the target (Brilliyan, 2 Dec 2026)', () => {
+  it('bowPose: the grip rises as you draw', () => {
+    const v = makeView(752, 563, 0);
+    const rest = bowPose(v, v.w / 2, v.h * 0.3, 0);
+    const drawn = bowPose(v, v.w / 2, v.h * 0.3, 1);
+    expect(drawn.grip.y).toBeLessThan(rest.grip.y);
+  });
+
+  it('bowPose: the lean follows the aim point (left aim → top leans left)', () => {
+    const v = makeView(752, 563, 0);
+    const left = bowPose(v, v.w * 0.15, v.h * 0.3, 1);
+    const right = bowPose(v, v.w * 0.85, v.h * 0.3, 1);
+    expect(left.tilt).toBeLessThan(0);
+    expect(right.tilt).toBeGreaterThan(0);
+    expect(left.tilt).toBeLessThan(right.tilt);
+  });
+
+  it('bowPose: at rest the bow sits lower and leans to the side; drawing straightens it', () => {
+    const v = makeView(752, 563, 0);
+    const rest = bowPose(v, v.w / 2, v.h * 0.3, 0);
+    const drawn = bowPose(v, v.w / 2, v.h * 0.3, 1);
+    expect(rest.grip.y).toBeGreaterThan(drawn.grip.y);
+    expect(rest.tilt).toBeGreaterThan(drawn.tilt);
+  });
+
+  it('bowPose: the string nock pulls back toward the archer as power grows', () => {
+    const v = makeView(752, 563, 0);
+    const rest = bowPose(v, v.w / 2, v.h * 0.3, 0);
+    const drawn = bowPose(v, v.w / 2, v.h * 0.3, 1);
+    // Pull is relative to the grip — the whole bow rises as you draw, so
+    // compare the nock's offset from the grip, not its absolute height.
+    expect(drawn.nock.y - drawn.grip.y).toBeGreaterThan(rest.nock.y - rest.grip.y);
+    expect(rest.nock.y - rest.grip.y).toBeCloseTo(0);
+    expect(drawn.nock.y - drawn.grip.y).toBeCloseTo(v.h * 0.045);
+  });
+
+  it('bowPose: the nocked arrow points from the string toward the aim point', () => {
+    const v = makeView(752, 563, 0);
+    const pose = bowPose(v, v.w * 0.7, v.h * 0.25, 1);
+    const toAim = { x: v.w * 0.7 - pose.nock.x, y: v.h * 0.25 - pose.nock.y };
+    const toTip = { x: pose.arrowTip.x - pose.nock.x, y: pose.arrowTip.y - pose.nock.y };
+    const dot = toAim.x * toTip.x + toAim.y * toTip.y;
+    expect(dot).toBeGreaterThan(0); // same direction
+    const tipDist = Math.hypot(toTip.x, toTip.y);
+    const aimDist = Math.hypot(toAim.x, toAim.y);
+    expect(tipDist).toBeLessThan(aimDist); // foreshortened — the tip stops short of the aim
+    expect(tipDist).toBeGreaterThan(v.h * 0.05); // but long enough to read
+  });
+
+  it('bowPose: the whole bow stays on-canvas at the aim extremes', () => {
+    const v = makeView(752, 563, 0);
+    for (const aimX of [v.w * 0.05, v.w * 0.95]) {
+      for (const p of [0, 1]) {
+        const pose = bowPose(v, aimX, v.h * 0.2, p);
+        const ax = Math.sin(pose.tilt);
+        const ay = -Math.cos(pose.tilt);
+        for (const s of [-1, 1]) {
+          const tx = pose.grip.x + s * ax * pose.limb;
+          const ty = pose.grip.y + s * ay * pose.limb;
+          expect(tx).toBeGreaterThanOrEqual(0.02 * v.w);
+          expect(tx).toBeLessThanOrEqual(0.98 * v.w);
+          expect(ty).toBeGreaterThanOrEqual(0.02 * v.h);
+          expect(ty).toBeLessThanOrEqual(0.98 * v.h);
+        }
+      }
+    }
+  });
+});
+
+describe('hand-fix: the archer hand grips the bow (Brilliyan, 2 Dec 2026)', () => {
+  it('the hand and sleeve are drawn in skin tones at the grip', () => {
+    const rec = freshRec();
+    drawScene(recordingCtx(rec), createScene(), makeView(752, 563, 0), frameParams());
+    expect(rec.fills).toContain('#e8b48a'); // skin — palm, fingers, thumb
+    expect(rec.fills).toContain('#24406b'); // sleeve
+    expect(rec.strokes).toContain('#8a5a33'); // bow limbs
+    expect(rec.ellipses.length).toBeGreaterThan(0); // palm (only the hand uses ellipse)
+  });
+
+  it('the hand + bow follow the aim point on screen: aiming left moves the grip left', () => {
+    const v = makeView(752, 563, 0);
+    const gripXOf = (aim: { x: number; y: number }) => {
+      const rec = freshRec();
+      drawScene(recordingCtx(rec), createScene(), v, frameParams({ aim }));
+      // The sleeve base corners sit exactly on the bottom edge (y = v.h);
+      // their midpoint is the grip x — the hand rides on the bow.
+      const base = rec.lines.filter(([, y]) => y === v.h).map(([x]) => x);
+      expect(base.length).toBeGreaterThanOrEqual(2);
+      return (Math.min(...base) + Math.max(...base)) / 2;
+    };
+    expect(gripXOf({ x: -10, y: 15 })).toBeLessThan(gripXOf({ x: 10, y: 15 }));
+  });
+
+  it('the hand rises with the draw', () => {
+    const v = makeView(752, 563, 0);
+    const gripYOf = (power: number) => {
+      const rec = freshRec();
+      drawScene(recordingCtx(rec), createScene(), v, frameParams({ power }));
+      const base = rec.lines.filter(([, y]) => y === v.h).map(([x]) => x);
+      return (Math.min(...base) + Math.max(...base)) / 2; // grip x — sanity anchor
+    };
+    // Same aim both times: the grip x must not move with power alone…
+    expect(gripYOf(0)).toBeCloseTo(gripYOf(1));
+    // …while the pose itself rises (pure check, same numbers the draw uses).
+    expect(bowPose(v, v.w / 2, v.h * 0.3, 1).grip.y).toBeLessThan(
+      bowPose(v, v.w / 2, v.h * 0.3, 0).grip.y,
+    );
   });
 });

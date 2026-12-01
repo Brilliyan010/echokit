@@ -536,49 +536,226 @@ function drawReticle(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): voi
   ctx.fill();
 }
 
-function drawBow(ctx: CanvasRenderingContext2D, v: View, power: number): void {
-  const cx = v.w / 2;
-  const cy = v.h * 0.86;
-  // Small enough to read as a bow, not a stray arc: ~10% of the width.
-  const rw = v.w * 0.1;
-  const rh = v.h * 0.11;
+/** First-person bow pose (pure, DOM-free): where the archer's hand holds
+ *  the bow, how far it leans toward the aim point, and where the nocked
+ *  arrow points. The bow tracks the aim point: the grip rises and the
+ *  lean straightens toward the crosshair as the draw grows, and rests
+ *  low with a sideways lean when the player is not drawing (Brilliyan,
+ *  2 Dec 2026 — "like a person holding a bow and shooting it", seen
+ *  through the archer's own eyes). */
+export interface BowPose {
+  grip: { x: number; y: number };
+  /** radians the limb axis leans from vertical (positive = top leans right). */
+  tilt: number;
+  /** half-length of the limbs (backing px). */
+  limb: number;
+  /** string nock point (pulled back toward the archer as power grows). */
+  nock: { x: number; y: number };
+  /** nocked arrow head point (toward the aim). */
+  arrowTip: { x: number; y: number };
+  /** wrist point, where the sleeve meets the hand. */
+  wrist: { x: number; y: number };
+}
+
+export function bowPose(v: View, aimSx: number, aimSy: number, power: number): BowPose {
+  const p = Math.min(1, Math.max(0, power));
+  // The grip rises as you draw and tracks the aim point laterally.
+  const gripY = v.h * (0.85 - 0.1 * p);
+  const gripX = v.w / 2 + (aimSx - v.w / 2) * (0.1 + 0.1 * p);
+  // The top of the bow leans toward the aim point; at rest (power 0) the
+  // bow rests with an extra sideways lean, and straightens as you draw.
+  const aimLean = Math.min(1, Math.max(-1, (aimSx - gripX) / (v.w / 2))) * 0.3;
+  const tilt = aimLean + (1 - p) * 0.5;
+  const limb = v.h * 0.12;
+  // The string nock pulls back toward the archer (down-screen) with power.
+  const nock = { x: gripX, y: gripY + p * v.h * 0.045 };
+  // The nocked arrow runs from the nock toward the aim point,
+  // foreshortened — it points into the range, so on screen it reads as a
+  // short line from the bow up toward the crosshair.
+  const dx = aimSx - nock.x;
+  const dy = aimSy - nock.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const arrowLen = Math.min(v.h * 0.16, len * 0.45);
+  const arrowTip = { x: nock.x + (dx / len) * arrowLen, y: nock.y + (dy / len) * arrowLen };
+  const wrist = { x: gripX, y: gripY + v.h * 0.06 };
+  return { grip: { x: gripX, y: gripY }, tilt, limb, nock, arrowTip, wrist };
+}
+
+/** The archer's hand and sleeve (first-person view, Brilliyan 2 Dec 2026). */
+const SKIN = '#e8b48a';
+const SKIN_DARK = '#b97f52';
+const SKIN_SHADE = 'rgba(180,120,70,0.35)';
+const NAIL = '#f7e3d3';
+const SLEEVE = '#24406b';
+const SLEEVE_DARK = '#1a2f4f';
+
+function drawBow(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
+  // Aim point on screen (the crosshair); fall back to the target centre.
+  const zT = p.target.z;
+  const a = p.aim ? project(v, p.aim.x, p.aim.y, zT) : project(v, p.target.cx, p.targetY, zT);
+  const pose = bowPose(v, a.sx, a.sy, p.power);
+  const { grip } = pose;
+  // Limb axis (up the bow, leaning toward the aim) and limb tips.
+  const ax = Math.sin(pose.tilt);
+  const ay = -Math.cos(pose.tilt);
+  const tip1 = { x: grip.x - ax * pose.limb, y: grip.y - ay * pose.limb };
+  const tip2 = { x: grip.x + ax * pose.limb, y: grip.y + ay * pose.limb };
+  // The bow bulges toward the aim point.
+  const bdx = a.sx - grip.x;
+  const bdy = a.sy - grip.y;
+  const blen = Math.hypot(bdx, bdy) || 1;
+  const ctrl = { x: grip.x + (bdx / blen) * pose.limb * 0.45, y: grip.y + (bdy / blen) * pose.limb * 0.45 };
+
   ctx.save();
+  // --- Forearm + sleeve, from the bottom edge up to the wrist ------------
+  ctx.fillStyle = SLEEVE;
+  ctx.beginPath();
+  ctx.moveTo(grip.x - v.w * 0.055, v.h);
+  ctx.lineTo(grip.x - v.w * 0.028, pose.wrist.y);
+  ctx.lineTo(grip.x + v.w * 0.028, pose.wrist.y);
+  ctx.lineTo(grip.x + v.w * 0.055, v.h);
+  ctx.closePath();
+  ctx.fill();
+  // cuff
+  ctx.strokeStyle = SLEEVE_DARK;
+  ctx.lineWidth = Math.max(2, v.h * 0.006);
+  ctx.beginPath();
+  ctx.moveTo(grip.x - v.w * 0.032, pose.wrist.y + v.h * 0.012);
+  ctx.lineTo(grip.x + v.w * 0.032, pose.wrist.y + v.h * 0.012);
+  ctx.stroke();
+
+  // --- Bow limbs: a recurve arc bulging toward the aim --------------------
   ctx.strokeStyle = '#8a5a33';
   ctx.lineWidth = Math.max(3, v.h * 0.01);
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rw, rh, 0, Math.PI * 1.5, Math.PI * 2.5);
+  ctx.moveTo(tip1.x, tip1.y);
+  ctx.quadraticCurveTo(ctrl.x, ctrl.y, tip2.x, tip2.y);
   ctx.stroke();
-  // string: nock pulls back with the draw
-  const pull = power * v.w * 0.05;
+  // riser (the grip section) — thicker, darker
+  ctx.strokeStyle = '#6b4423';
+  ctx.lineWidth = Math.max(4, v.h * 0.012);
+  ctx.beginPath();
+  ctx.moveTo(grip.x - ax * pose.limb * 0.28, grip.y - ay * pose.limb * 0.28);
+  ctx.lineTo(grip.x + ax * pose.limb * 0.28, grip.y + ay * pose.limb * 0.28);
+  ctx.stroke();
+
+  // --- String: limb tips to the nock (pulled back with the draw) ----------
   ctx.strokeStyle = 'rgba(240,244,255,0.85)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(cx - rw * 0.0, cy - rh);
-  ctx.quadraticCurveTo(cx - pull, cy, cx, cy + rh);
+  ctx.moveTo(tip1.x, tip1.y);
+  ctx.lineTo(pose.nock.x, pose.nock.y);
+  ctx.lineTo(tip2.x, tip2.y);
   ctx.stroke();
-  // nocked arrow: black shaft + head with a light outline, matching the
-  // in-flight arrow so the bow reads as a bow even before the draw
+
+  // --- Nocked arrow: black shaft + head + fletching, pointing at the aim --
+  const nock = pose.nock;
+  const tip = pose.arrowTip;
+  const shaftW = Math.max(1.2, v.h * 0.008);
+  const headR = Math.max(1.5, v.h * 0.006);
+  const arrowPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(nock.x, nock.y);
+    ctx.lineTo(tip.x, tip.y);
+    // fletching: two short vanes fanning back from the tail
+    const fx = tip.x - nock.x;
+    const fy = tip.y - nock.y;
+    const fl = Math.hypot(fx, fy) || 1;
+    const ux = fx / fl;
+    const uy = fy / fl;
+    const px = -uy;
+    const py = ux;
+    const van = v.h * 0.02;
+    ctx.moveTo(nock.x, nock.y);
+    ctx.lineTo(nock.x - ux * van + px * van * 0.7, nock.y - uy * van + py * van * 0.7);
+    ctx.moveTo(nock.x, nock.y);
+    ctx.lineTo(nock.x - ux * van - px * van * 0.7, nock.y - uy * van - py * van * 0.7);
+  };
   ctx.strokeStyle = ARROW_OUTLINE;
-  ctx.lineWidth = 4.5;
-  ctx.beginPath();
-  ctx.moveTo(cx - rw * 0.55, cy + rh * 0.2);
-  ctx.lineTo(cx - pull * 0.9, cy);
+  ctx.lineWidth = shaftW + 2.5;
+  arrowPath();
   ctx.stroke();
   ctx.strokeStyle = ARROW_BLACK;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(cx - rw * 0.55, cy + rh * 0.2);
-  ctx.lineTo(cx - pull * 0.9, cy);
+  ctx.lineWidth = shaftW;
+  arrowPath();
   ctx.stroke();
   ctx.fillStyle = ARROW_BLACK;
   ctx.beginPath();
-  ctx.arc(cx - pull * 0.9, cy, Math.max(2, v.h * 0.006), 0, Math.PI * 2);
+  ctx.arc(tip.x, tip.y, headR, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = ARROW_OUTLINE;
-  ctx.lineWidth = 1;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.arc(cx - pull * 0.9, cy, Math.max(2, v.h * 0.006), 0, Math.PI * 2);
+  ctx.arc(tip.x, tip.y, headR, 0, Math.PI * 2);
   ctx.stroke();
+
+  // --- The archer's hand, gripping the riser ------------------------------
+  // Drawn in the bow's own frame (translated to the grip, rotated by the
+  // lean) so hand and bow move as one unit toward the aim point.
+  ctx.save();
+  ctx.translate(grip.x, grip.y);
+  ctx.rotate(pose.tilt);
+  const hw = v.w * 0.032; // palm half-width
+  const hh = v.h * 0.05; // palm half-height
+  // palm / back of the hand
+  ctx.fillStyle = SKIN;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, hw, hh, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = SKIN_DARK;
+  ctx.lineWidth = Math.max(1.5, v.h * 0.004);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, hw, hh, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  // shading on the lower half of the palm
+  ctx.fillStyle = SKIN_SHADE;
+  ctx.beginPath();
+  ctx.ellipse(0, hh * 0.45, hw * 0.85, hh * 0.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // four fingers wrapped around the grip: thick rounded bars across the
+  // riser, stacked along it; the knuckle bumps sit on the near side.
+  ctx.strokeStyle = SKIN;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(3, v.h * 0.02);
+  const fingerYs = [-0.036, -0.012, 0.012, 0.036];
+  for (const fy of fingerYs) {
+    const y = fy * v.h;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.7, y);
+    ctx.lineTo(hw * 0.95, y);
+    ctx.stroke();
+  }
+  // knuckle bumps at the near ends of the fingers
+  ctx.fillStyle = SKIN;
+  for (const fy of fingerYs) {
+    ctx.beginPath();
+    ctx.arc(hw * 0.95, fy * v.h, Math.max(2, v.h * 0.01), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // finger separation lines (thin, darker)
+  ctx.strokeStyle = SKIN_DARK;
+  ctx.lineWidth = Math.max(1, v.h * 0.003);
+  for (const fy of [-0.024, 0, 0.024]) {
+    const y = fy * v.h;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.6, y);
+    ctx.lineTo(hw * 0.85, y);
+    ctx.stroke();
+  }
+  // thumb on the far side, diagonal across the riser
+  ctx.strokeStyle = SKIN;
+  ctx.lineWidth = Math.max(3, v.h * 0.022);
+  ctx.beginPath();
+  ctx.moveTo(-hw * 0.8, hh * 0.35);
+  ctx.lineTo(-hw * 1.15, -hh * 0.35);
+  ctx.stroke();
+  // thumbnail
+  ctx.fillStyle = NAIL;
+  ctx.beginPath();
+  ctx.ellipse(-hw * 1.05, -hh * 0.3, Math.max(2, v.w * 0.008), Math.max(3, v.h * 0.008), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
   ctx.restore();
 }
 
@@ -717,7 +894,7 @@ export function drawScene(
 
   if (p.playing) {
     drawReticle(ctx, v, p);
-    drawBow(ctx, v, p.power);
+    drawBow(ctx, v, p);
     drawHudCanvas(ctx, v, p);
   }
 }
