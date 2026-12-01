@@ -33,6 +33,18 @@ Same foundation, two genres:
 - **Hush** (`apps/hush`) — a quiet-room monitor for teachers and librarians:
   live ghost meter, quiet streaks, session statistics, class mode.
 
+## Try it online (no clone needed)
+
+Both apps are deployed on GitHub Pages:
+
+- **Scream House:** https://brilliyan010.github.io/echokit/scream-house/
+- **Hush:** https://brilliyan010.github.io/echokit/hush/
+- Landing page: https://brilliyan010.github.io/echokit/
+
+Deployed automatically by [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
+on every push to `main`. No microphone needed — use Demo Mode or the
+keyboard fallback (`C` clap, `S` shout, `W` whisper).
+
 ## Quick start
 
 ```bash
