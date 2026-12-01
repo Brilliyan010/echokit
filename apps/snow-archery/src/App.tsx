@@ -190,7 +190,6 @@ export default function App() {
           aim,
           power: playing ? power : 0,
           wind: g.wind,
-          shots: flight ? g.shots.slice(0, -1) : g.shots,
           flight:
             flight && g.shots[flight.shotIdx]
               ? { shot: g.shots[flight.shotIdx], t: progress }

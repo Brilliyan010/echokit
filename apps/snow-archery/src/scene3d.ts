@@ -62,10 +62,28 @@ export function flightArrowSize(scale: number, viewH: number): number {
   return Math.max(0.45 * scale, viewH * 0.06);
 }
 
-/** Stuck-arrow length (backing px): perspective length, with a floor — the
- *  raw 1.1·f/zT is ~22 backing px at L1, a hairline on a phone. */
-export function stuckArrowLength(f: number, zT: number, viewH: number): number {
-  return Math.max((1.1 * f) / zT, viewH * 0.09);
+/** The arrow is BLACK so it reads against the light snow and the pale
+ *  target rings; a thin light outline keeps it visible against the dark
+ *  sky as well (Brilliyan, 2 Dec 2026). */
+const ARROW_BLACK = '#111111';
+const ARROW_OUTLINE = 'rgba(255,255,255,0.9)';
+
+/** Slow-motion warp for the flight clock (rendering only — hit maths,
+ *  scoring and the FLIGHT_MS impact moment are untouched). The first 65%
+ *  of the flight runs ~1.38× (the arrow covers 90% of the distance), the
+ *  last 35% crawls at ~0.29× — a close-up slow-mo into the target. Total
+ *  flight time is unchanged: flightEase(0) = 0, flightEase(1) = 1. */
+export function flightEase(p: number): number {
+  if (p <= 0.65) return p * (0.9 / 0.65);
+  return 0.9 + (p - 0.65) * (0.1 / 0.35);
+}
+
+/** Close-up zoom factor during the final approach: 1× until 65% of the
+ *  flight, easing (smoothstep) to 1.5× at impact. */
+export function flightZoomFactor(p: number): number {
+  const u = Math.min(1, Math.max(0, (p - 0.65) / 0.35));
+  const s = u * u * (3 - 2 * u);
+  return 1 + 0.5 * s;
 }
 
 // ---------------------------------------------------------------------------
@@ -177,8 +195,6 @@ export interface DrawParams {
   aim: { x: number; y: number } | null;
   power: number;
   wind: number;
-  /** Stuck arrows (all past shots). */
-  shots: ShotResult[];
   /** In-flight arrow, or null. */
   flight: FlightAnim | null;
   fx: Fx[];
@@ -432,28 +448,12 @@ function drawTarget(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void
   ctx.fill();
 }
 
-function drawStuckArrows(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
-  const zT = p.target.z;
-  for (const s of p.shots) {
-    const pt = project(v, s.impactX, s.impactY, zT);
-    const len = stuckArrowLength(v.f, zT, v.h);
-    ctx.strokeStyle = '#f4f8ff';
-    ctx.lineWidth = Math.max(1, (0.08 * v.f) / zT, v.h * 0.006);
-    ctx.beginPath();
-    ctx.moveTo(pt.sx, pt.sy);
-    ctx.lineTo(pt.sx - len, pt.sy - len * 0.55);
-    ctx.stroke();
-    ctx.fillStyle = '#ffd166';
-    ctx.beginPath();
-    ctx.arc(pt.sx, pt.sy, Math.max(1, len * 0.18), 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
 function drawFlight(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
   const fl = p.flight!;
   const zT = p.target.z;
-  const ease = fl.t; // z advances linearly — perspective does the rest
+  // Slow-mo warp: the arrow crawls through the last stretch (rendering
+  // only — the impact still lands at FLIGHT_MS).
+  const ease = flightEase(fl.t); // z advances linearly — perspective does the rest
   const pos = (t: number) => {
     const z = BOW.z + (zT - BOW.z) * t;
     const x = BOW.x + (fl.shot.impactX - BOW.x) * t;
@@ -471,19 +471,42 @@ function drawFlight(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void
     else ctx.lineTo(a.sx, a.sy);
   }
   ctx.stroke();
-  // arrow: shaft + head, size shrinks with depth but never below the floor
+  // arrow: black shaft + head + fletching, with a thin light outline so it
+  // reads on the dark sky and the pale snow alike. Size shrinks with depth
+  // but never below the floor.
   const a = pos(ease);
   const sz = flightArrowSize(a.s, v.h);
-  ctx.strokeStyle = '#f4f8ff';
-  ctx.lineWidth = Math.max(1.2, 0.06 * a.s, v.h * 0.008);
-  ctx.beginPath();
-  ctx.moveTo(a.sx - sz, a.sy - sz * 0.35);
-  ctx.lineTo(a.sx, a.sy);
+  const tailX = a.sx - sz;
+  const tailY = a.sy - sz * 0.35;
+  const shaftW = Math.max(1.2, 0.06 * a.s, v.h * 0.008);
+  const headR = Math.max(1.5, sz * 0.22);
+  const arrowPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(a.sx, a.sy);
+    // fletching: two short vanes fanning back from the tail
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(tailX - sz * 0.28, tailY - sz * 0.22);
+    ctx.moveTo(tailX, tailY);
+    ctx.lineTo(tailX - sz * 0.28, tailY + sz * 0.22);
+  };
+  ctx.strokeStyle = ARROW_OUTLINE;
+  ctx.lineWidth = shaftW + 2.5;
+  arrowPath();
   ctx.stroke();
-  ctx.fillStyle = '#ffd166';
+  ctx.strokeStyle = ARROW_BLACK;
+  ctx.lineWidth = shaftW;
+  arrowPath();
+  ctx.stroke();
+  ctx.fillStyle = ARROW_BLACK;
   ctx.beginPath();
-  ctx.arc(a.sx, a.sy, Math.max(1.5, sz * 0.22), 0, Math.PI * 2);
+  ctx.arc(a.sx, a.sy, headR, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = ARROW_OUTLINE;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(a.sx, a.sy, headR, 0, Math.PI * 2);
+  ctx.stroke();
 }
 
 function drawReticle(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
@@ -533,18 +556,29 @@ function drawBow(ctx: CanvasRenderingContext2D, v: View, power: number): void {
   ctx.moveTo(cx - rw * 0.0, cy - rh);
   ctx.quadraticCurveTo(cx - pull, cy, cx, cy + rh);
   ctx.stroke();
-  // nocked arrow: short shaft + fletching at the string, so the bow reads
-  // as a bow even before the draw
-  ctx.strokeStyle = '#d9c9a8';
+  // nocked arrow: black shaft + head with a light outline, matching the
+  // in-flight arrow so the bow reads as a bow even before the draw
+  ctx.strokeStyle = ARROW_OUTLINE;
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - rw * 0.55, cy + rh * 0.2);
+  ctx.lineTo(cx - pull * 0.9, cy);
+  ctx.stroke();
+  ctx.strokeStyle = ARROW_BLACK;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(cx - rw * 0.55, cy + rh * 0.2);
   ctx.lineTo(cx - pull * 0.9, cy);
   ctx.stroke();
-  ctx.fillStyle = '#ffd166';
+  ctx.fillStyle = ARROW_BLACK;
   ctx.beginPath();
   ctx.arc(cx - pull * 0.9, cy, Math.max(2, v.h * 0.006), 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = ARROW_OUTLINE;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx - pull * 0.9, cy, Math.max(2, v.h * 0.006), 0, Math.PI * 2);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -616,6 +650,31 @@ function drawFx(ctx: CanvasRenderingContext2D, v: View, p: DrawParams): void {
   }
 }
 
+/** Close-up zoom for the final approach (Brilliyan, 2 Dec 2026): while the
+ *  arrow closes in, the camera pushes toward the target; after impact the
+ *  close-up holds while the hit feedback is fresh, then eases back to 1×
+ *  over ~0.4 s so the view never snaps. Rendering only — no game state. */
+interface Zoom {
+  factor: number;
+  cx: number;
+  cy: number;
+}
+
+function zoomFor(p: DrawParams, v: View): Zoom | null {
+  if (p.flight) {
+    const f = flightZoomFactor(p.flight.t);
+    if (f <= 1) return null;
+    const c = project(v, p.target.cx, p.targetY, p.target.z);
+    return { factor: f, cx: c.sx, cy: c.sy };
+  }
+  const fresh = p.fx.filter((f) => f.age < 0.4);
+  if (!fresh.length) return null;
+  const age = Math.min(...fresh.map((f) => f.age));
+  const f = 1 + 0.5 * (1 - age / 0.4);
+  const c = project(v, fresh[0].x, fresh[0].y, p.target.z);
+  return { factor: f, cx: c.sx, cy: c.sy };
+}
+
 /** One frame of the whole scene. Flakes advance by dt (wind-aware). */
 export function drawScene(
   ctx: CanvasRenderingContext2D,
@@ -628,6 +687,15 @@ export function drawScene(
   // stepped by v.w/N would spin forever. Skip the frame instead.
   if (!Number.isFinite(v.w) || !Number.isFinite(v.h) || v.w <= 0 || v.h <= 0) return;
   stepFlakes(scene, Math.min(p.dt, 0.1), p.wind);
+  // Close-up zoom (final approach + fresh hit feedback) applies to the
+  // world only — reticle, bow and HUD stay unzoomed.
+  const zoom = zoomFor(p, v);
+  ctx.save();
+  if (zoom) {
+    ctx.translate(zoom.cx, zoom.cy);
+    ctx.scale(zoom.factor, zoom.factor);
+    ctx.translate(-zoom.cx, -zoom.cy);
+  }
   drawSky(ctx, v, scene, p.t);
   drawGround(ctx, v);
 
@@ -640,17 +708,18 @@ export function drawScene(
   }
   drawTargetStand(ctx, v, p);
   drawTarget(ctx, v, p);
-  drawStuckArrows(ctx, v, p);
   if (p.flight) drawFlight(ctx, v, p);
 
   for (const f of scene.flakes) if (f.z <= 12) drawFlake(ctx, v, f);
+
+  drawFx(ctx, v, p);
+  ctx.restore();
 
   if (p.playing) {
     drawReticle(ctx, v, p);
     drawBow(ctx, v, p.power);
     drawHudCanvas(ctx, v, p);
   }
-  drawFx(ctx, v, p);
 }
 
 /** Spawn the hit feedback for a shot (popup + burst) at the impact point. */

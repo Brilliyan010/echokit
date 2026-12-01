@@ -22,10 +22,12 @@ import {
   createScene,
   drawScene,
   flightArrowSize,
+  flightEase,
+  flightZoomFactor,
   makeView,
   project,
   screenToPlane,
-  stuckArrowLength,
+  spawnShotFx,
   type DrawParams,
 } from './scene3d';
 
@@ -300,7 +302,6 @@ function frameParams(over: Partial<DrawParams> = {}): DrawParams {
     aim: null,
     power: 0,
     wind: 0,
-    shots: [],
     flight: null,
     fx: [],
     playing: true,
@@ -351,11 +352,159 @@ describe('hand-fix: arrow visibility floors', () => {
     // near the bow the perspective size dominates the floor
     expect(flightArrowSize(v.f / 1.2, v.h)).toBeGreaterThan(v.h * 0.06);
   });
+});
 
-  it('stuck arrows never shrink below the floor', () => {
+/** Canvas stand-in that records arc centres, line start points, applied
+ *  scale factors, and assigned stroke/fill styles. */
+interface RecordedFrame {
+  arcs: [number, number][];
+  lines: [number, number][];
+  scales: number[];
+  strokes: string[];
+  fills: string[];
+}
+
+function freshRec(): RecordedFrame {
+  return { arcs: [], lines: [], scales: [], strokes: [], fills: [] };
+}
+
+function recordingCtx(rec: RecordedFrame) {
+  const grad = { addColorStop: () => {} };
+  return new Proxy(
+    {},
+    {
+      get: (_t, k: string) => {
+        if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => grad;
+        if (k === 'arc')
+          return (x: number, y: number, ..._rest: unknown[]) => {
+            rec.arcs.push([x, y]);
+          };
+        if (k === 'moveTo')
+          return (x: number, y: number) => {
+            rec.lines.push([x, y]);
+          };
+        if (k === 'scale')
+          return (sx: number, _sy: number) => {
+            rec.scales.push(sx);
+          };
+        return (..._a: unknown[]) => {};
+      },
+      set: (_t, k: string, val: unknown) => {
+        if (k === 'strokeStyle') rec.strokes.push(String(val));
+        if (k === 'fillStyle') rec.fills.push(String(val));
+        return true;
+      },
+    },
+  ) as unknown as CanvasRenderingContext2D;
+}
+
+describe('hand-fix: no stuck arrow left on the target (Brilliyan, 2 Dec 2026)', () => {
+  it('DrawParams carries no past shots at all', () => {
+    expect('shots' in frameParams()).toBe(false);
+  });
+
+  it('after a scoring hit resolves, nothing is drawn at the impact point', () => {
+    // Off-centre 8-ring hit (aim 2.2 right, scatter −0.35 → ~1.9 off centre),
+    // so the impact point is well away from the target-centre rings.
+    const g = fireArrow(base({ aim: { x: 2.2, y: 15 } }), 1, 0, rng0);
+    const shot = g.shots[0];
+    expect(shot.ring).toBe(8);
     const v = makeView(752, 563, 0);
-    expect(stuckArrowLength(v.f, 60, v.h)).toBeGreaterThanOrEqual(v.h * 0.09);
-    expect(stuckArrowLength(v.f, 30, v.h)).toBeGreaterThanOrEqual(v.h * 0.09);
+    const pt = project(v, shot.impactX, shot.impactY, g.target.z);
+    const rec = freshRec();
+    // Flight resolved, no fx: the only thing that ever drew at the impact
+    // point was the stuck arrow (gold dot + shaft starting there).
+    drawScene(recordingCtx(rec), createScene(), v, frameParams({ flight: null, fx: [] }));
+    for (const [x, y] of rec.arcs) {
+      expect(Math.hypot(x - pt.sx, y - pt.sy)).toBeGreaterThan(0.5);
+    }
+    for (const [x, y] of rec.lines) {
+      expect(Math.hypot(x - pt.sx, y - pt.sy)).toBeGreaterThan(0.5);
+    }
+  });
+});
+
+describe('hand-fix: black arrow (Brilliyan, 2 Dec 2026)', () => {
+  it('the in-flight arrow is drawn black with a light outline, never pale', () => {
+    const rec = freshRec();
+    const g = fireArrow(base(), 1, 0, rng0);
+    drawScene(recordingCtx(rec), createScene(), makeView(752, 563, 0), frameParams({
+      flight: { shot: g.shots[0], t: 0.3 },
+      fx: [],
+    }));
+    expect(rec.strokes).toContain('#111111');
+    expect(rec.fills).toContain('#111111');
+    expect(rec.strokes).not.toContain('#f4f8ff');
+  });
+
+  it('the nocked arrow on the bow is black too', () => {
+    const rec = freshRec();
+    drawScene(recordingCtx(rec), createScene(), makeView(752, 563, 0), frameParams());
+    expect(rec.strokes).toContain('#111111');
+    expect(rec.fills).toContain('#111111');
+  });
+});
+
+describe('hand-fix: close-up slow motion (Brilliyan, 2 Dec 2026)', () => {
+  it('flightEase covers the flight in the same time, fast early and ~0.3× late', () => {
+    expect(flightEase(0)).toBe(0);
+    expect(flightEase(1)).toBe(1);
+    expect(flightEase(0.65)).toBeCloseTo(0.9, 6);
+    expect((flightEase(0.65) - flightEase(0)) / 0.65).toBeCloseTo(1.38, 1);
+    expect((flightEase(1) - flightEase(0.9)) / 0.1).toBeCloseTo(0.29, 1);
+    let prev = 0;
+    for (let p = 0.05; p <= 1.0001; p += 0.05) {
+      expect(flightEase(p)).toBeGreaterThanOrEqual(prev);
+      prev = flightEase(p);
+    }
+  });
+
+  it('flightZoomFactor is 1× until the final approach, 1.5× at impact', () => {
+    expect(flightZoomFactor(0)).toBe(1);
+    expect(flightZoomFactor(0.65)).toBe(1);
+    expect(flightZoomFactor(1)).toBe(1.5);
+    expect(flightZoomFactor(0.8)).toBeGreaterThan(1);
+    expect(flightZoomFactor(0.8)).toBeLessThan(1.5);
+  });
+
+  it('a frame late in the flight applies a zoom transform around the target', () => {
+    const rec = freshRec();
+    const g = fireArrow(base(), 1, 0, rng0);
+    drawScene(recordingCtx(rec), createScene(), makeView(752, 563, 0), frameParams({
+      flight: { shot: g.shots[0], t: 0.9 },
+      fx: [],
+    }));
+    expect(rec.scales.length).toBeGreaterThan(0);
+    expect(Math.max(...rec.scales)).toBeGreaterThan(1.2);
+    expect(Math.max(...rec.scales)).toBeLessThanOrEqual(1.5);
+  });
+
+  it('no zoom before the final approach, and the close-up eases out after the hit', () => {
+    const g = fireArrow(base(), 1, 0, rng0);
+    const early = freshRec();
+    drawScene(recordingCtx(early), createScene(), makeView(752, 563, 0), frameParams({
+      flight: { shot: g.shots[0], t: 0.3 },
+      fx: [],
+    }));
+    expect(early.scales).toHaveLength(0);
+
+    const fresh = freshRec();
+    const fx = spawnShotFx(g.shots[0]).map((f) => ({ ...f, age: 0.35 }));
+    drawScene(recordingCtx(fresh), createScene(), makeView(752, 563, 0), frameParams({
+      flight: null,
+      fx,
+    }));
+    expect(fresh.scales.length).toBeGreaterThan(0);
+    expect(Math.max(...fresh.scales)).toBeGreaterThan(1);
+    expect(Math.max(...fresh.scales)).toBeLessThan(1.1);
+
+    const old = freshRec();
+    const stale = spawnShotFx(g.shots[0]).map((f) => ({ ...f, age: 0.9 }));
+    drawScene(recordingCtx(old), createScene(), makeView(752, 563, 0), frameParams({
+      flight: null,
+      fx: stale,
+    }));
+    expect(old.scales).toHaveLength(0);
   });
 });
 
